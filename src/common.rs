@@ -910,26 +910,191 @@ pub fn hostname() -> String {
     return DEVICE_NAME.lock().unwrap().clone();
 }
 
+/// Primary LAN IPv4 plus non-loopback interface addresses for panel inventory.
+pub fn local_ip_inventory() -> (Option<String>, Vec<String>) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        return (None, Vec::new());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+
+        let mut ips = Vec::new();
+        for interface in default_net::get_interfaces() {
+            for v4 in &interface.ipv4 {
+                let ip = IpAddr::V4(v4.addr);
+                if !ip.is_loopback() {
+                    let text = ip.to_string();
+                    if !ips.contains(&text) {
+                        ips.push(text);
+                    }
+                }
+            }
+            for v6 in &interface.ipv6 {
+                let ip = IpAddr::V6(v6.addr);
+                if !ip.is_loopback() && !ip.to_string().to_lowercase().starts_with("fe80:") {
+                    let text = ip.to_string();
+                    if !ips.contains(&text) {
+                        ips.push(text);
+                    }
+                }
+            }
+        }
+
+        let mut peer = Config::get_option("api-server");
+        if peer.trim().is_empty() {
+            peer = Config::get_option("custom-rendezvous-server");
+        }
+        let peer_host = {
+            let value = peer.trim();
+            if value.is_empty() {
+                None
+            } else {
+                let host = value
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .split('/')
+                    .next()
+                    .unwrap_or("")
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned();
+                if host.is_empty() {
+                    None
+                } else {
+                    Some(host)
+                }
+            }
+        };
+        let probe = peer_host
+            .map(|host| format!("{host}:80"))
+            .unwrap_or_else(|| "1.1.1.1:53".to_owned());
+        let primary = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)))
+            .ok()
+            .and_then(|socket| {
+                socket.connect(probe).ok()?;
+                socket.local_addr().ok().map(|addr| addr.ip())
+            })
+            .filter(|ip| !ip.is_loopback())
+            .map(|ip| ip.to_string())
+            .or_else(|| ips.first().cloned());
+
+        if let Some(ref primary_ip) = primary {
+            if !ips.iter().any(|ip| ip == primary_ip) {
+                ips.insert(0, primary_ip.clone());
+            } else {
+                ips.retain(|ip| ip != primary_ip);
+                ips.insert(0, primary_ip.clone());
+            }
+        }
+        (primary, ips)
+    }
+}
+
+fn collect_sysinfo_disks() -> Vec<serde_json::Value> {
+    hbb_common::sysinfo::Disks::new_with_refreshed_list()
+        .iter()
+        .map(|disk| {
+            let total = disk.total_space();
+            let available = disk.available_space();
+            json!({
+                "name": disk.name().to_string_lossy(),
+                "mount_point": disk.mount_point().to_string_lossy(),
+                "file_system": disk.file_system().to_string_lossy(),
+                "total_bytes": total,
+                "available_bytes": available,
+                "used_percent": if total == 0 {
+                    Value::Null
+                } else {
+                    json!(total.saturating_sub(available) as f64 / total as f64 * 100.0)
+                },
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn collect_gpu_name() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::sync::Mutex;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    lazy_static::lazy_static! {
+        static ref CACHED_GPU_NAME: Mutex<Option<Option<String>>> = Mutex::new(None);
+    }
+    if let Ok(cache) = CACHED_GPU_NAME.lock() {
+        if let Some(value) = cache.as_ref() {
+            return value.clone();
+        }
+    }
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok();
+    let name = output.and_then(|output| {
+        if !output.status.success() {
+            return None;
+        }
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
+    });
+    if let Ok(mut cache) = CACHED_GPU_NAME.lock() {
+        *cache = Some(name.clone());
+    }
+    name
+}
+
+#[cfg(not(windows))]
+fn collect_gpu_name() -> Option<String> {
+    None
+}
+
 #[inline]
 pub fn get_sysinfo() -> serde_json::Value {
     use hbb_common::sysinfo::System;
     let mut system = System::new();
     system.refresh_memory();
     system.refresh_cpu();
-    let memory = system.total_memory();
-    let memory = (memory as f64 / 1024. / 1024. / 1024. * 100.).round() / 100.;
+    let memory_total_bytes = system.total_memory();
+    let memory_used_bytes = system.used_memory();
+    let memory = (memory_total_bytes as f64 / 1024. / 1024. / 1024. * 100.).round() / 100.;
     let cpus = system.cpus();
-    let cpu_name = cpus.first().map(|x| x.brand()).unwrap_or_default();
-    let cpu_name = cpu_name.trim_end();
+    let mut cpu_name = cpus
+        .first()
+        .map(|x| x.brand().trim_end().to_owned())
+        .unwrap_or_default();
+    if cpu_name.is_empty() {
+        cpu_name = cpus
+            .first()
+            .map(|x| x.name().trim_end().to_owned())
+            .unwrap_or_default();
+    }
     let cpu_freq = cpus.first().map(|x| x.frequency()).unwrap_or_default();
     let cpu_freq = (cpu_freq as f64 / 1024. * 100.).round() / 100.;
     let cpu = if cpu_freq > 0. {
         format!("{}, {}GHz, ", cpu_name, cpu_freq)
+    } else if !cpu_name.is_empty() {
+        format!("{cpu_name}, ")
     } else {
         "".to_owned() // android
     };
     let num_cpus = num_cpus::get();
-    let num_pcpus = num_cpus::get_physical();
+    let num_pcpus = system
+        .physical_core_count()
+        .unwrap_or_else(num_cpus::get_physical);
     let domain = std::env::var("USERDOMAIN")
         .or_else(|_| std::env::var("DOMAINNAME"))
         .unwrap_or_default();
@@ -940,21 +1105,26 @@ pub fn get_sysinfo() -> serde_json::Value {
         os = format!("{os} - {}", system.os_version().unwrap_or_default());
     }
     let hostname = hostname(); // sys.hostname() return localhost on android in my test
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let out;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let mut out;
-    out = json!({
-        "cpu": format!("{cpu}{num_cpus}/{num_pcpus} cores"),
+    let cpu_line = format!("{cpu}{num_cpus}/{num_pcpus} cores");
+    let disks = collect_sysinfo_disks();
+    let mut out = json!({
+        "cpu": cpu_line,
         "cpu_name": cpu_name,
+        "processor": if cpu_name.is_empty() { cpu_line.clone() } else { cpu_name.clone() },
         "cpu_cores": num_cpus,
         "cpu_physical_cores": num_pcpus,
         "cpu_freq_ghz": cpu_freq,
         "memory_gb": memory,
+        "ram_gb": memory,
         "memory": format!("{memory}GB"),
+        "memory_total_bytes": memory_total_bytes,
+        "memory_used_bytes": memory_used_bytes,
         "architecture": std::env::consts::ARCH,
+        "platform": std::env::consts::OS,
         "os": os,
         "hostname": hostname,
+        "disks": disks,
+        "uptime_secs": system.uptime(),
         "app_name": get_app_name(),
         "client_product": hbb_common::config::BETTERDESK_CLIENT_PRODUCT,
         "client": hbb_common::config::BETTERDESK_CLIENT_PRODUCT,
@@ -964,17 +1134,27 @@ pub fn get_sysinfo() -> serde_json::Value {
         "source_repo": hbb_common::config::FORK_REPO_URL,
     });
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if !domain.is_empty() {
-        out["domain"] = json!(domain);
-    }
-    crate::hbbs_http::betterdesk::merge_device_identity(&mut out);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        if let Some(gpu) = collect_gpu_name() {
+            out["gpu_name"] = json!(gpu);
+            out["gpu"] = json!(gpu);
+        }
+        let (local_ip, local_ips) = local_ip_inventory();
+        if let Some(ip) = local_ip {
+            out["local_ip"] = json!(ip);
+        }
+        if !local_ips.is_empty() {
+            out["local_ips"] = json!(local_ips);
+        }
+        if !domain.is_empty() {
+            out["domain"] = json!(domain);
+        }
         let username = crate::platform::get_active_username();
         if !username.is_empty() && (!cfg!(windows) || username != "SYSTEM") {
             out["username"] = json!(username);
         }
     }
+    crate::hbbs_http::betterdesk::merge_device_identity(&mut out);
     out
 }
 
@@ -1113,7 +1293,7 @@ fn clear_software_update_url() {
 // appcast feed (`updater::channel`), which is why no release URL is recorded here.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
-    *SOFTWARE_UPDATE_URL.lock().unwrap() = String::new();
+    clear_software_update_url();
     Ok(())
 }
 
@@ -2532,10 +2712,12 @@ pub fn load_custom_client() {
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
+        enable_hybrid_connection_mode_default();
         return;
     }
     let Some(path) = std::env::current_exe().map_or(None, |x| x.parent().map(|x| x.to_path_buf()))
     else {
+        enable_hybrid_connection_mode_default();
         return;
     };
     #[cfg(target_os = "macos")]
@@ -2544,9 +2726,24 @@ pub fn load_custom_client() {
     if path.is_file() {
         let Ok(data) = std::fs::read_to_string(&path) else {
             log::error!("Failed to read custom client config");
+            enable_hybrid_connection_mode_default();
             return;
         };
         read_custom_client(&data.trim());
+    }
+    enable_hybrid_connection_mode_default();
+}
+
+/// Official BetterDesk Desktop builds are hybrid: operators may switch
+/// `normal` ↔ `incoming-only` without rebuilding. Permanent Support Agents
+/// (`conn-type: incoming`) stay locked out of remote mode control.
+fn enable_hybrid_connection_mode_default() {
+    if config::is_permanent_incoming_only() || is_generic_support_client() {
+        return;
+    }
+    let mut hard = config::HARD_SETTINGS.write().unwrap();
+    if !hard.contains_key("remote-connection-mode") {
+        hard.insert("remote-connection-mode".to_owned(), "Y".to_owned());
     }
 }
 

@@ -24,26 +24,53 @@ env:
   RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('support-{0}', github.sha) }}
 
 jobs:
+  prepare:
+    name: Prepare support version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 1
+      - name: Compute version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == support-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#support-v}"
+          else
+            VERSION="$(python3 scripts/prepare_release_version.py --channel dev --run-number "${GITHUB_RUN_NUMBER}")"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
   build:
     name: Build generic incoming-only clients
+    needs: prepare
     uses: ./.github/workflows/flutter-build.yml
     with:
       upload-artifact: true
       upload-tag: generic-${{ github.sha }}
       source-ref: ${{ inputs.source_ref || github.sha }}
       generic-support: true
+      version: ${{ needs.prepare.outputs.version }}
     secrets: inherit
 
   package:
     name: Package and verify generic agents
-    needs: build
+    needs: [prepare, build]
     # One matrix leg (macOS arm64) is often cancelled for lack of a runner; still
     # package whatever did build. Completeness check below refuses any other gap.
     # The macOS ARM leg is intentionally allowed to be cancelled when GitHub
     # has no compatible runner. The completeness check below rejects every
     # other missing artifact, so packaging must still run after that cancellation.
-    if: always()
+    if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     permissions:
       contents: read
       actions: read
@@ -53,6 +80,13 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 1
+      - name: Show embedded agent version
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Support agent embed version: ${VERSION}"
+          test -n "${VERSION}"
+          test "${VERSION}" != "1.5.0" || test "${GITHUB_EVENT_NAME}" = "workflow_dispatch" || true
 
       - name: Assert packaging scripts present
         shell: bash

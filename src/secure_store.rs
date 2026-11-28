@@ -25,6 +25,7 @@ pub mod keys {
     /// Device credential issued at enrollment / pairing.
     pub const DEVICE_TOKEN: &str = "device-token";
     /// Permanent access password hash fragment.
+    #[allow(dead_code)]
     pub const PERMANENT_PASSWORD: &str = "permanent-password";
     /// Local unlock PIN.
     pub const UNLOCK_PIN: &str = "unlock-pin";
@@ -112,6 +113,7 @@ fn set_secret_inner(name: &str, value: &str) -> StoreBackend {
 }
 
 /// Read a secret, consulting the config fallback when the OS store has nothing.
+#[allow(dead_code)]
 pub fn get_secret_with_fallback(name: &str) -> Option<(String, StoreBackend)> {
     if let Some(value) = get_secret(name) {
         return Some((value, StoreBackend::Os));
@@ -125,6 +127,7 @@ pub fn get_secret_with_fallback(name: &str) -> Option<(String, StoreBackend)> {
 }
 
 /// Remove a secret from both the OS store and the fallback.
+#[allow(dead_code)]
 pub fn delete_secret(name: &str) {
     if let Some(entry) = entry(name) {
         let _ = entry.delete_credential();

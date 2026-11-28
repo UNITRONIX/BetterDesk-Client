@@ -16,7 +16,7 @@
 use hbb_common::{
     config::Config,
     log,
-    tokio::{self, time::timeout},
+    tokio::time::timeout,
     ResultType,
 };
 use serde_derive::Deserialize;
@@ -96,6 +96,7 @@ struct RedeemResponse {
     #[serde(default)]
     success: bool,
     #[serde(default)]
+    #[allow(dead_code)]
     error: String,
     #[serde(default)]
     enrollment: Option<EnrollmentInfo>,

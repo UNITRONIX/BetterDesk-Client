@@ -132,6 +132,9 @@ pub fn device_identity_fields() -> Value {
         "product_sku": product_sku(),
         "conn_mode": conn_mode(),
         "app_name": crate::get_app_name(),
+        "version": crate::VERSION,
+        "client": CLIENT_PRODUCT,
+        "client_product": CLIENT_PRODUCT,
         "capabilities": device_capabilities(),
     });
     if config::is_remote_connection_mode_controlled() {
@@ -250,6 +253,33 @@ pub async fn fetch_server_key() -> ResultType<String> {
         }
     }
     Ok(text.trim().to_owned())
+}
+
+/// Drop the cached telemetry server key so the next fetch hits the network.
+pub fn invalidate_telemetry_server_key() {
+    if let Ok(mut cache) = TELEMETRY_SERVER_KEY.lock() {
+        *cache = None;
+    }
+}
+
+/// One-shot check used at bootstrap so claimed-only heartbeats are not silent.
+pub async fn preflight_telemetry_key() {
+    match fetch_telemetry_server_key().await {
+        Ok((key_id, _)) => {
+            LocalConfig::set_option(
+                "betterdesk-telemetry-seal-status".to_owned(),
+                format!("key_ok:{key_id}"),
+            );
+            log::info!("BetterDesk telemetry key ready (key_id={key_id})");
+        }
+        Err(err) => {
+            LocalConfig::set_option(
+                "betterdesk-telemetry-seal-status".to_owned(),
+                format!("key_error:{err}"),
+            );
+            log::warn!("BetterDesk telemetry key preflight failed: {err}");
+        }
+    }
 }
 
 /// GET `{api}/api/telemetry/key` — public X25519 key used for HTTP payload

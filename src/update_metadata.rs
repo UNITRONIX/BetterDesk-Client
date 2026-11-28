@@ -37,6 +37,7 @@ const BETTERDESK_KEY_ID: &str = "2026-ed25519-betterdesk-client";
 
 /// Which product's manifest is being verified.
 #[derive(Clone, Copy, Eq, PartialEq)]
+#[allow(dead_code)]
 pub(crate) enum UpdateTrust {
     /// Upstream RustDesk release (manual/offline update path only).
     RustDesk,
@@ -60,6 +61,7 @@ impl UpdateTrust {
     }
 }
 
+#[allow(dead_code)]
 const TRUSTED_UPDATE_KEYS: &[TrustedUpdateKey] = &[TrustedUpdateKey {
     key_id: "2026-ed25519-main",
     algorithm: SIGNATURE_ALGORITHM,
@@ -198,6 +200,7 @@ fn verify_update_metadata_with_options(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn verify_update_metadata(
     metadata_bytes: &[u8],
     signature_bytes: &[u8],

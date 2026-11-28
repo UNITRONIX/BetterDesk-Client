@@ -156,35 +156,44 @@ Kod jest jednorazowy (TTL 10 min). Nie przyznaje uprawnień: urządzenie nadal p
 standardowy enrollment (ban, pending, dowód posiadania klucza). Szczegóły serwera:
 `BetterDesk/docs/CONNECTION_PORTS.md` §4.
 
-### 4.3.1. Dualizm SKU — pola tożsamości (kontrakt panelu)
+### 4.3.1. SKU dualism — identity fields (panel contract)
 
-Źródło: [`betterdesk::device_identity_fields`](../src/hbbs_http/betterdesk.rs) / `merge_device_identity`. Wysyłane w **register**, **sysinfo** i **heartbeat**.
+Source: [`betterdesk::device_identity_fields`](../src/hbbs_http/betterdesk.rs) / `merge_device_identity`. Sent on **register**, **sysinfo**, and **heartbeat**.
 
-| Pole | Wartości | Znaczenie |
+| Field | Values | Meaning |
 |------|----------|-----------|
-| `device_type` / `client` / `client_product` | `betterdesk-desktop` | Legacy marker (nie używać do rozróżnienia Support) |
-| `product_sku` | `betterdesk-desktop` \| `betterdesk-support` | SKU Generatora; Support gdy bake-in `conn-type: incoming` |
-| `conn_mode` | `normal` \| `incoming-only` | Effective mode; bake-in Support Agent pochodzi z `HARD_SETTINGS` |
-| `app_name` | string | Nazwa z bake-in / APP_NAME |
-| `tags` (register) | `betterdesk-desktop`, `betterdesk-desktop,incoming-only` albo `betterdesk-support,incoming-only` | Kompatybilne tagi enrollment |
-| `enrollment_status` | opcjonalnie | Lokalny status enroll |
-| `branding_revision` / `branding_source` | opcjonalnie | Sync brandingu do device details |
+| `device_type` / `client` / `client_product` | `betterdesk-desktop` | Legacy marker (do not use to distinguish Support) |
+| `version` | string `crate::VERSION` | Client version string |
+| `product_sku` | `betterdesk-desktop` \| `betterdesk-support` | Product SKU; Support when bake-in `conn-type: incoming` |
+| `conn_mode` | `normal` \| `incoming-only` | Effective mode; permanent Support Agent comes from `HARD_SETTINGS` |
+| `app_name` | string | Name from bake-in / `APP_NAME` |
+| `tags` (register) | `betterdesk-desktop`, `betterdesk-desktop,incoming-only`, or `betterdesk-support,incoming-only` | Enrollment-compatible tags |
+| `enrollment_status` | optional | Local enrollment status |
+| `branding_revision` / `branding_source` | optional | Branding sync for device details |
 
-Klient z capability `connection-mode.remote-control` wysyła dodatkowo
-`effective_conn_mode`, `policy_revision`, `policy_status`, `last_command_id`
-i ewentualnie `policy_error`. Pełny klient przełączony zdalnie na incoming-only
-zachowuje `product_sku=betterdesk-desktop` i otrzymuje tag
-`betterdesk-desktop,incoming-only`; tylko bake-in Support Agent ma
+Official Desktop enables `connection-mode.remote-control` by default and sends
+metrics plus cached inventory on every heartbeat, sealing a
+`betterdesk_envelope` when the telemetry key is available (with cache
+invalidate + one retry on failure). The server promotes the BetterDesk badge
+**only** from a verified envelope; plaintext `product_sku` (including stock
+RustDesk Pro) is claimed-only and must not advance `device_type`. Local
+diagnostics may expose `betterdesk-telemetry-seal-status`
+(`sealed` / `plaintext` / key errors).
+
+Clients with capability `connection-mode.remote-control` also send
+`effective_conn_mode`, `policy_revision`, `policy_status`, `last_command_id`,
+and optional `policy_error`. A full client switched remotely to incoming-only
+keeps `product_sku=betterdesk-desktop`; only a bake-in Support Agent uses
 `product_sku=betterdesk-support`.
 
-**Panel:** zapisz te pola przy heartbeat/sysinfo/register i pokaż w szczegółach
-urządzenia. Permanentny Support Agent nie może być „przełączony” na full przez
-strategy ani komendę API; klient odrzuca taką próbę.
+**Panel:** badge and hybrid toggle depend on `identity_verified`; a claimed SKU
+may be shown as unverified. A permanent Support Agent cannot be promoted to
+full via strategy or API.
 
-### 4.3.2. Podpisane polecenie trybu
+### 4.3.2. Signed connection-mode command
 
-Operator panelu może umieścić w zaszyfrowanej odpowiedzi heartbeat pole
-`connection_mode_command`:
+The panel operator may place a `connection_mode_command` inside the sealed
+heartbeat response:
 
 ```json
 {
@@ -199,23 +208,23 @@ Operator panelu może umieścić w zaszyfrowanej odpowiedzi heartbeat pole
 }
 ```
 
-Komenda jest akceptowana wyłącznie wewnątrz `betterdesk_envelope` dostarczonego
-przez HTTPS. Klient sprawdza podpis serwera względem bake-in `key`, urządzenie
-docelowe, tryb, czas ważności oraz trwałą monotoniczną rewizję. Plaintext
-`strategy` nie może zmieniać trybu.
+The command is accepted only inside a verified `betterdesk_envelope` (NaCl
+box signed with the bake-in server `key`). HTTP and HTTPS API transports are
+both supported; the envelope is the trust boundary, not TLS. The client checks
+target device, mode, expiry, and a persistent monotonic revision. Plaintext
+`strategy` must not change mode.
 
-Po `normal` → `incoming-only` klient najpierw blokuje nowe połączenia
-wychodzące, zamyka aktywne sesje wychodzące i pozostawia sesje przychodzące.
-Powrót do `normal` nie wznawia automatycznie zamkniętych sesji. Ostatnia
-potwierdzona polityka pozostaje aktywna po restarcie i przy chwilowej
-niedostępności API.
+On `normal` → `incoming-only` the client first blocks new outbound connections,
+closes active outbound sessions, and leaves inbound sessions running. Returning
+to `normal` does not automatically resume closed sessions. The last confirmed
+policy stays active across restart and brief API outages.
 
-Stan zastosowania jest raportowany w następnym heartbeat przez
-`effective_conn_mode`, `policy_revision`, `last_command_id`, `policy_status`
-i `policy_error`. Logowanie konta/OIDC oraz `access_token` nie są automatycznie
-usuwane; zmiana trybu dotyczy połączeń zdalnego pulpitu, nie sesji konta.
+Applied state is reported on the next heartbeat via `effective_conn_mode`,
+`policy_revision`, `last_command_id`, `policy_status`, and `policy_error`.
+Account/OIDC login and `access_token` are not cleared automatically; mode
+changes apply to remote-desktop connections, not account sessions.
 
-Szczegóły produktowe: [OFFICIAL_CLIENT.md](OFFICIAL_CLIENT.md) (sekcja Dualizm SKU).
+Product details: [OFFICIAL_CLIENT.md](OFFICIAL_CLIENT.md) (SKU dualism section).
 
 ### 4.4. Endpointy — Flutter (konto / AB / grupy)
 
@@ -505,13 +514,52 @@ Desktop builds add `telemetry_schema: 1` to the existing heartbeat. The
 heartbeat carries compact resource metrics and client identity/capabilities.
 Larger hardware, service, process, event, activity, and file snapshots are
 requested through the server's allowlisted telemetry command queue and returned
-on a later heartbeat.
+on a later heartbeat (`telemetry.results`). Results are retained and retried
+until a heartbeat POST succeeds.
 
-Telemetry payloads are sent independently from the short liveness heartbeat:
-each device sends a telemetry sample no more often than once every 60–90
-seconds, with a stable per-device jitter to avoid synchronized load spikes.
-Command results are sent on the next heartbeat so server-requested collections
-are not delayed by this interval.
+### Cadence
+
+Live metrics are attached to every heartbeat send:
+
+| Effective `conn_mode` | Idle heartbeat / metrics | Hardware snapshot cache |
+|-----------------------|--------------------------|-------------------------|
+| `normal` | about **5 s** | **60 s** |
+| `incoming-only` | about **15 s** | **300 s** |
+
+The sync loop ticks every 3 s; active remote connections or pending command
+results may send earlier than the idle throttle.
+
+### Metrics and inventory fields
+
+Every heartbeat `telemetry.metrics` includes (additive; existing percent keys
+remain):
+
+- `cpu_percent`, `memory_percent`, `disk_percent`
+- `memory_used_bytes`, `memory_total_bytes`, `disks[]`, `uptime_secs`
+- `network` with cumulative bytes and optional `receive_bps` / `transmit_bps`
+- `local_ip` / `local_ips` (device LAN addresses; public/WAN IP is still
+  inferred server-side from the TCP connection)
+
+`/api/sysinfo` and telemetry `snapshots[]` with `kind: hardware` use
+`get_sysinfo()`, which also sends `processor`, `platform`, `ram_gb`,
+`memory_*_bytes`, `disks[]`, `local_ip` / `local_ips`, optional `gpu_name`,
+and identity fields from `merge_device_identity`.
+
+### On-demand commands (panel Usługi / Procesy / Zdarzenia / Aktywność)
+
+In `normal` mode the client executes allowlisted `collect.*` commands from the
+sealed heartbeat response and returns results on the next successful heartbeat.
+Incoming-only Support Agents may run read-only collectors
+(`collect.metrics`, `collect.hardware`, `collect.services`,
+`collect.processes`, `collect.events`, `collect.activity`) but not file or
+process-control commands.
+
+Activity collection remains opt-in through the local
+`telemetry-activity-enabled=Y` option and reports application/window metadata
+only. It does not collect URLs, document contents, keystrokes, screenshots, or
+clipboard data. When the option is off, `collect.activity` still returns an
+explicit `activity_opt_in_required` result so the panel can leave a queued
+state.
 
 Background enrollment, sysinfo, heartbeat, and telemetry do not require an
 account `access_token`; they authenticate the device through its configured
@@ -520,13 +568,9 @@ as `/api/ab` and group synchronization are not called during anonymous startup.
 The BetterDesk custom client enables its server-managed capabilities from the
 client identity rather than waiting for an account session.
 
-Activity collection is opt-in through the local
-`telemetry-activity-enabled=Y` option and reports application/window metadata
-only. It does not collect URLs, document contents, keystrokes, screenshots, or
-clipboard data.
-
 When the BetterDesk API exposes `/api/telemetry/key`, the client verifies its
 signature against the existing configured server `key`, then protects the
 BetterDesk heartbeat and response with a versioned NaCl envelope. The device
-Ed25519 key signs the request. Plain HTTP without the verified key fails closed
-for the extended payload; production deployments should use HTTPS/WSS.
+Ed25519 key signs the request. Seal failures fall back to plaintext
+(claimed-only identity); the client logs a warning and retries after
+invalidating the key cache. Production deployments should use HTTPS/WSS.

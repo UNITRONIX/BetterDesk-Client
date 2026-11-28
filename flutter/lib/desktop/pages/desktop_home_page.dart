@@ -23,7 +23,6 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
@@ -68,16 +67,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final isIncomingOnly = bind.isIncomingOnly();
-    return _buildBlock(
-        child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        buildLeftPane(context),
-        if (!isIncomingOnly) const VerticalDivider(width: 1),
-        if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
-      ],
-    ));
+    return Obx(() {
+      // Rebuild when a remote connection-mode command changes revision.
+      final _ = stateGlobal.connectionModeRevision.value;
+      final isIncomingOnly = bind.isIncomingOnly();
+      return _buildBlock(
+          child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          buildLeftPane(context),
+          if (!isIncomingOnly) const VerticalDivider(width: 1),
+          if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
+        ],
+      ));
+    });
   }
 
   Widget _buildBlock({required Widget child}) {
@@ -103,7 +106,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       ),
       buildTip(context),
       if (isGenericSupport) buildGenericSupportSetup(context),
-      if (isIncomingOnly && !isGenericSupport) buildGenericPairingQr(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
       FutureBuilder<Widget>(
@@ -357,40 +359,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         tag: 'generic-support-setup');
   }
 
-  Widget buildGenericPairingQr(BuildContext context) {
-    final server = bind.mainGetOptionSync(key: 'api-server').trim();
-    final deviceId = gFFI.serverModel.serverId.text.trim();
-    if (server.isEmpty || deviceId.isEmpty || deviceId == 'Generating ...') {
-      return const SizedBox.shrink();
-    }
-    final payload = jsonEncode({
-      'type': 'betterdesk-agent-pairing',
-      'version': 1,
-      'server': server,
-      'device_id': deviceId,
-    });
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          const Text('Activate this agent from the BetterDesk panel',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          QrImageView(data: payload, size: 170, backgroundColor: Colors.white),
-          const SizedBox(height: 4),
-          Text(deviceId, textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10)),
-        ],
-      ),
-    );
-  }
-
   String _genericSupportSetupError(Object error) {
     final raw = error.toString();
     if (raw.contains('CERTIFICATE_VERIFY_FAILED') ||
@@ -536,7 +504,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                   ?.color
                                   ?.withOpacity(0.5)),
                         ).marginOnly(top: 5),
-                        buildPopupMenu(context)
+                        if (!bind.isIncomingOnly()) buildPopupMenu(context)
                       ],
                     ),
                   ),
@@ -677,7 +645,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           ),
                           onHover: (value) => refreshHover.value = value,
                         ).marginOnly(right: 8, top: 4),
-                      if (!bind.isDisableSettings())
+                      if (!bind.isIncomingOnly() && !bind.isDisableSettings())
                         InkWell(
                           child: Tooltip(
                             message: translate('Change Password'),

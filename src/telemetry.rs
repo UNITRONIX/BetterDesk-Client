@@ -22,16 +22,76 @@ use serde_json::{json, Value};
 
 lazy_static::lazy_static! {
     static ref SEEN_COMMANDS: Mutex<HashSet<i64>> = Mutex::new(HashSet::new());
+    static ref IN_FLIGHT_COMMANDS: Mutex<HashSet<i64>> = Mutex::new(HashSet::new());
     static ref LAST_ACTIVITY_COLLECTION: Mutex<Option<Instant>> = Mutex::new(None);
     static ref LAST_HARDWARE_COLLECTION: Mutex<Option<Instant>> = Mutex::new(None);
+    static ref CACHED_HARDWARE_SNAPSHOT: Mutex<Option<Value>> = Mutex::new(None);
     static ref ACTIVITY_WINDOW: Mutex<ActivityWindow> = Mutex::new(ActivityWindow::default());
+    static ref LAST_NETWORK_SAMPLE: Mutex<Option<(Instant, u64, u64)>> = Mutex::new(None);
+    static ref METRICS_SYSTEM: Mutex<hbb_common::sysinfo::System> =
+        Mutex::new(hbb_common::sysinfo::System::new());
 }
 
 const MAX_PROCESS_ROWS: usize = 500;
 const MAX_DIRECTORY_ROWS: usize = 500;
 const MAX_COMMAND_OUTPUT: usize = 16 * 1024;
 const MAX_FILE_READ: usize = 1024 * 1024;
-const HARDWARE_COLLECTION_INTERVAL: Duration = Duration::from_secs(3600);
+/// Refresh WMI/sysinfo inventory this often; every heartbeat still attaches the cache.
+const HARDWARE_COLLECTION_INTERVAL_NORMAL: Duration = Duration::from_secs(60);
+const HARDWARE_COLLECTION_INTERVAL_INCOMING: Duration = Duration::from_secs(300);
+
+fn hardware_collection_interval() -> Duration {
+    if config::is_incoming_only() {
+        HARDWARE_COLLECTION_INTERVAL_INCOMING
+    } else {
+        HARDWARE_COLLECTION_INTERVAL_NORMAL
+    }
+}
+
+const READ_ONLY_TELEMETRY_COMMANDS: &[&str] = &[
+    "collect.metrics",
+    "collect.hardware",
+    "collect.services",
+    "collect.processes",
+    "collect.events",
+    "collect.activity",
+];
+
+fn parse_command_id(command: &Value) -> Option<i64> {
+    if let Some(id) = command.get("id").and_then(Value::as_i64) {
+        return (id > 0).then_some(id);
+    }
+    if let Some(id) = command.get("id").and_then(Value::as_u64) {
+        return (id > 0 && id <= i64::MAX as u64).then_some(id as i64);
+    }
+    if let Some(id) = command
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<i64>().ok())
+    {
+        return (id > 0).then_some(id);
+    }
+    None
+}
+
+/// Record command ids only after a successful heartbeat that carried their results.
+pub fn mark_commands_delivered(ids: &[i64]) {
+    if let Ok(mut in_flight) = IN_FLIGHT_COMMANDS.lock() {
+        for id in ids {
+            in_flight.remove(id);
+        }
+    }
+    let Ok(mut seen) = SEEN_COMMANDS.lock() else {
+        return;
+    };
+    for id in ids {
+        seen.insert(*id);
+        if seen.len() > 256 {
+            seen.clear();
+            seen.insert(*id);
+        }
+    }
+}
 const TELEMETRY_SEQUENCE: &str = "betterdesk-telemetry-sequence";
 const TELEMETRY_RESPONSE_SEQUENCE: &str = "betterdesk-telemetry-response-sequence";
 const RESPONSE_PUBLIC_KEY: &str = "betterdesk-telemetry-response-public-key";
@@ -53,19 +113,45 @@ fn trim_output(value: String) -> String {
     value.chars().take(MAX_COMMAND_OUTPUT).collect()
 }
 
+/// Non-sensitive machine inventory for heartbeat snapshots (no AB presets/passwords).
+fn compact_inventory_sysinfo() -> Value {
+    crate::common::get_sysinfo()
+}
+
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-fn collect_disk_percent() -> Option<f64> {
+fn collect_disks() -> (Option<f64>, Vec<Value>) {
     let disks = hbb_common::sysinfo::Disks::new_with_refreshed_list();
     let total = disks.iter().map(|disk| disk.total_space()).sum::<u64>();
     let available = disks.iter().map(|disk| disk.available_space()).sum::<u64>();
-    if total == 0 {
+    let disk_percent = if total == 0 {
         None
     } else {
         Some(total.saturating_sub(available) as f64 / total as f64 * 100.0)
-    }
+    };
+    let rows = disks
+        .iter()
+        .map(|disk| {
+            let disk_total = disk.total_space();
+            let disk_available = disk.available_space();
+            let used_percent = if disk_total == 0 {
+                Value::Null
+            } else {
+                json!(disk_total.saturating_sub(disk_available) as f64 / disk_total as f64 * 100.0)
+            };
+            json!({
+                "name": disk.name().to_string_lossy(),
+                "mount_point": disk.mount_point().to_string_lossy(),
+                "file_system": disk.file_system().to_string_lossy(),
+                "total_bytes": disk_total,
+                "available_bytes": disk_available,
+                "used_percent": used_percent,
+            })
+        })
+        .collect::<Vec<_>>();
+    (disk_percent, rows)
 }
 
 fn collect_network_metrics() -> Option<Value> {
@@ -73,28 +159,65 @@ fn collect_network_metrics() -> Option<Value> {
     if networks.is_empty() {
         return None;
     }
-    Some(json!({
-        "received_bytes": networks.iter().map(|(_, network)| network.received()).sum::<u64>(),
-        "transmitted_bytes": networks.iter().map(|(_, network)| network.transmitted()).sum::<u64>(),
-    }))
+    let received_bytes = networks
+        .iter()
+        .map(|(_, network)| network.received())
+        .sum::<u64>();
+    let transmitted_bytes = networks
+        .iter()
+        .map(|(_, network)| network.transmitted())
+        .sum::<u64>();
+    let mut payload = json!({
+        "received_bytes": received_bytes,
+        "transmitted_bytes": transmitted_bytes,
+    });
+    if let Ok(mut last) = LAST_NETWORK_SAMPLE.lock() {
+        if let Some((at, prev_rx, prev_tx)) = *last {
+            let elapsed = at.elapsed().as_secs_f64();
+            if elapsed > 0.0 {
+                payload["receive_bps"] =
+                    json!((received_bytes.saturating_sub(prev_rx) as f64 / elapsed).round());
+                payload["transmit_bps"] =
+                    json!((transmitted_bytes.saturating_sub(prev_tx) as f64 / elapsed).round());
+            }
+        }
+        *last = Some((Instant::now(), received_bytes, transmitted_bytes));
+    }
+    Some(payload)
 }
 
 pub fn heartbeat() -> Value {
-    let mut system = hbb_common::sysinfo::System::new();
-    system.refresh_memory();
-    system.refresh_cpu();
-
-    let cpus = system.cpus();
-    let cpu_percent = if cpus.is_empty() {
-        None
-    } else {
-        Some(cpus.iter().map(|cpu| cpu.cpu_usage()).sum::<f32>() / cpus.len() as f32)
-    };
-    let memory_percent = if system.total_memory() == 0 {
-        None
-    } else {
-        Some(system.used_memory() as f64 / system.total_memory() as f64 * 100.0)
-    };
+    // Reuse one System so consecutive heartbeats get meaningful CPU deltas
+    // without blocking the async sync loop on sleep().
+    let (cpu_percent, memory_total_bytes, memory_used_bytes, memory_percent, uptime_secs) =
+        match METRICS_SYSTEM.lock() {
+            Ok(mut system) => {
+                system.refresh_memory();
+                system.refresh_cpu();
+                let cpus = system.cpus();
+                let cpu_percent = if cpus.is_empty() {
+                    None
+                } else {
+                    Some(cpus.iter().map(|cpu| cpu.cpu_usage()).sum::<f32>() / cpus.len() as f32)
+                };
+                let memory_total_bytes = system.total_memory();
+                let memory_used_bytes = system.used_memory();
+                let memory_percent = if memory_total_bytes == 0 {
+                    None
+                } else {
+                    Some(memory_used_bytes as f64 / memory_total_bytes as f64 * 100.0)
+                };
+                let uptime_secs = system.uptime();
+                (
+                    cpu_percent,
+                    memory_total_bytes,
+                    memory_used_bytes,
+                    memory_percent,
+                    uptime_secs,
+                )
+            }
+            Err(_) => (None, 0, 0, None, 0),
+        };
 
     let mut status = serde_json::Map::new();
     status.insert("metrics".to_owned(), json!("ok"));
@@ -110,7 +233,7 @@ pub fn heartbeat() -> Value {
             "permission_denied"
         }),
     );
-    let disk_percent = collect_disk_percent();
+    let (disk_percent, disks) = collect_disks();
     let network = collect_network_metrics();
     status.insert(
         "disk".to_owned(),
@@ -130,13 +253,24 @@ pub fn heartbeat() -> Value {
     );
     status.insert("gpu".to_owned(), json!("unavailable"));
 
-    let metrics = json!({
+    let (local_ip, local_ips) = crate::common::local_ip_inventory();
+    let mut metrics = json!({
         "cpu_percent": cpu_percent,
         "memory_percent": memory_percent,
+        "memory_used_bytes": memory_used_bytes,
+        "memory_total_bytes": memory_total_bytes,
         "disk_percent": disk_percent,
+        "disks": disks,
         "gpu_percent": Value::Null,
         "network": network,
+        "uptime_secs": uptime_secs,
     });
+    if let Some(ip) = local_ip {
+        metrics["local_ip"] = json!(ip);
+    }
+    if !local_ips.is_empty() {
+        metrics["local_ips"] = json!(local_ips);
+    }
 
     let mut payload = json!({
         "telemetry_schema": 1,
@@ -147,10 +281,11 @@ pub fn heartbeat() -> Value {
     });
 
     let mut snapshots = Vec::new();
+    let hardware_interval = hardware_collection_interval();
     let should_collect_hardware = match LAST_HARDWARE_COLLECTION.lock() {
         Ok(mut last) => {
             if last
-                .map(|value| value.elapsed() >= HARDWARE_COLLECTION_INTERVAL)
+                .map(|value| value.elapsed() >= hardware_interval)
                 .unwrap_or(true)
             {
                 *last = Some(Instant::now());
@@ -161,21 +296,34 @@ pub fn heartbeat() -> Value {
         }
         Err(_) => false,
     };
-    if should_collect_hardware {
-        snapshots.push(json!({
+    let hardware_snapshot = if should_collect_hardware {
+        let snapshot = json!({
             "kind": "hardware",
             "sample_id": uuid::Uuid::new_v4().to_string(),
             "status": "ok",
             "collected_at": now_rfc3339(),
-            "data": crate::common::get_sysinfo(),
-        }));
+            "data": compact_inventory_sysinfo(),
+        });
+        if let Ok(mut cache) = CACHED_HARDWARE_SNAPSHOT.lock() {
+            *cache = Some(snapshot.clone());
+        }
+        Some(snapshot)
+    } else {
+        CACHED_HARDWARE_SNAPSHOT
+            .lock()
+            .ok()
+            .and_then(|cache| cache.clone())
+    };
+    if let Some(snapshot) = hardware_snapshot {
+        snapshots.push(snapshot);
     }
 
     if Config::get_option("telemetry-activity-enabled") == "Y" {
+        let activity_interval = hardware_collection_interval();
         let should_collect = match LAST_ACTIVITY_COLLECTION.lock() {
             Ok(mut last) => {
                 if last
-                    .map(|value| value.elapsed() >= Duration::from_secs(300))
+                    .map(|value| value.elapsed() >= activity_interval)
                     .unwrap_or(true)
                 {
                     *last = Some(Instant::now());
@@ -443,6 +591,28 @@ fn reject_connection_mode_command(command_id: &str, code: &str) -> Value {
     connection_mode_command_result(command_id, "rejected", code, revision)
 }
 
+/// Match HTTP heartbeat uuid (`base64(machine_uid)`), signal/DB hex form, or raw bytes.
+fn connection_mode_uuid_matches(target_uuid: &str) -> bool {
+    let local = hbb_common::get_uuid();
+    if target_uuid.is_empty() || local.is_empty() {
+        return false;
+    }
+    if target_uuid == crate::encode64(&local) || target_uuid.as_bytes() == local.as_slice() {
+        return true;
+    }
+    if target_uuid.len() == local.len() * 2 {
+        let mut hex = String::with_capacity(target_uuid.len());
+        for byte in &local {
+            use std::fmt::Write;
+            let _ = write!(hex, "{byte:02x}");
+        }
+        if target_uuid.eq_ignore_ascii_case(&hex) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn process_connection_mode_command(command: &Value) -> Value {
     let command_id = command
         .get("command_id")
@@ -462,9 +632,7 @@ pub fn process_connection_mode_command(command: &Value) -> Value {
         .get("target_uuid")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if target_id != Config::get_id()
-        || target_uuid != crate::encode64(hbb_common::get_uuid())
-    {
+    if target_id != Config::get_id() || !connection_mode_uuid_matches(target_uuid) {
         return reject_connection_mode_command(command_id, "target_mismatch");
     }
     let mode = command
@@ -527,7 +695,21 @@ pub fn process_connection_mode_command(command: &Value) -> Value {
     } else {
         "applied"
     };
+    if status == "applied" {
+        notify_connection_mode_applied(mode);
+    }
     connection_mode_command_result(command_id, status, "ok", revision)
+}
+
+fn notify_connection_mode_applied(mode: &str) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        crate::ui_interface::apply_connection_mode_locally(mode);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = mode;
+    }
 }
 
 fn home_directory() -> Option<PathBuf> {
@@ -592,10 +774,16 @@ fn collect_processes() -> Value {
 }
 
 fn command_output(program: &str, args: &[&str]) -> Result<String, &'static str> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|_| "unsupported")?;
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    // Prevent console/PowerShell windows from flashing on every collect.* sample.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().map_err(|_| "unsupported")?;
     if !output.status.success() {
         return Err("permission_denied");
     }
@@ -1012,28 +1200,43 @@ fn execute_command(command: &str, args: &Value) -> Value {
 pub fn process_commands(commands: &[Value]) -> Vec<Value> {
     let mut results = Vec::new();
     for command in commands {
-        let id = match command.get("id").and_then(Value::as_i64) {
-            Some(id) if id > 0 => id,
-            _ => continue,
+        let id = match parse_command_id(command) {
+            Some(id) => id,
+            None => {
+                log::warn!(
+                    "BetterDesk telemetry command skipped: invalid id ({})",
+                    command.get("id").cloned().unwrap_or(Value::Null)
+                );
+                continue;
+            }
         };
         {
-            let mut seen = match SEEN_COMMANDS.lock() {
+            let seen = match SEEN_COMMANDS.lock() {
                 Ok(seen) => seen,
                 Err(_) => continue,
             };
             if seen.contains(&id) {
+                log::warn!("BetterDesk telemetry command {id} skipped: already delivered");
                 continue;
             }
-            seen.insert(id);
-            if seen.len() > 256 {
-                seen.clear();
-                seen.insert(id);
+        }
+        {
+            let mut in_flight = match IN_FLIGHT_COMMANDS.lock() {
+                Ok(in_flight) => in_flight,
+                Err(_) => continue,
+            };
+            if in_flight.contains(&id) {
+                log::warn!("BetterDesk telemetry command {id} skipped: results pending delivery");
+                continue;
             }
+            in_flight.insert(id);
         }
 
         let command_name = command.get("command").and_then(Value::as_str).unwrap_or("");
         let args = command.get("args").cloned().unwrap_or_else(|| json!({}));
-        let result = if config::is_incoming_only() && command_name != "collect.metrics" {
+        let result = if config::is_incoming_only()
+            && !READ_ONLY_TELEMETRY_COMMANDS.contains(&command_name)
+        {
             json!({"status": "permission_denied", "code": "support_agent_restricted", "data": {}})
         } else {
             execute_command(command_name, &args)
@@ -1041,6 +1244,12 @@ pub fn process_commands(commands: &[Value]) -> Vec<Value> {
         let status = result
             .get("status")
             .and_then(Value::as_str)
+            .or_else(|| {
+                result
+                    .get("snapshot")
+                    .and_then(|snapshot| snapshot.get("status"))
+                    .and_then(Value::as_str)
+            })
             .or_else(|| result.get("snapshot").and_then(|_| Some("ok")))
             .unwrap_or("error");
         results.push(json!({
@@ -1050,7 +1259,10 @@ pub fn process_commands(commands: &[Value]) -> Vec<Value> {
         }));
     }
     if !results.is_empty() {
-        log::debug!("BetterDesk telemetry commands completed: {}", results.len());
+        log::info!(
+            "BetterDesk telemetry commands completed: {}",
+            results.len()
+        );
     }
     results
 }
@@ -1144,6 +1356,26 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["status"], "ok");
         assert_eq!(results[0]["result"]["snapshot"]["kind"], "metrics");
+        mark_commands_delivered(&[900_001]);
+    }
+
+    #[test]
+    fn command_id_accepts_numeric_string() {
+        let results = process_commands(&[json!({
+            "id": "900002",
+            "command": "collect.metrics",
+        })]);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], 900_002);
+        mark_commands_delivered(&[900_002]);
+    }
+
+    #[test]
+    fn heartbeat_includes_inventory_friendly_metric_fields() {
+        let value = heartbeat();
+        assert!(value["metrics"]["memory_total_bytes"].is_number());
+        assert!(value["metrics"]["disks"].is_array());
+        assert!(value["metrics"]["uptime_secs"].is_number());
     }
 
     #[test]

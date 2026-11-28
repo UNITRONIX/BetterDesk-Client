@@ -214,9 +214,17 @@ Common run states have different meanings:
   deliberately.
 
 Development builds use the Cargo version plus the GitHub run number and a deterministic
-MSI revision. Stable builds increment the patch component and persist the resulting source
-version on `main` after a successful release, so the next real change starts from the
-newer version.
+MSI revision (for example `1.5.0-42`). Fallback builds that omit an explicit `version`
+input still pass `--run-number` so artifacts are not stuck at bare `1.5.0`. Stable builds
+increment the patch component and persist the resulting source version on `main` after a
+successful release (`[skip ci]` commits do not re-trigger the release workflow).
+
+Local builds read `Cargo.toml` at compile time. To embed a non-tree version before
+`build.py --flutter`:
+
+```sh
+python scripts/prepare_release_version.py --channel dev --run-number 0 --version 1.5.0-local --apply
+```
 
 ---
 

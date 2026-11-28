@@ -641,7 +641,29 @@ pub fn check_mouse_time() {
 #[inline]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_connect_status() -> UiStatus {
-    UI_STATUS.lock().unwrap().clone()
+    // `--server` may have written a new mode to disk; refresh before reading.
+    LocalConfig::reload_connection_mode_policy();
+    let mut status = UI_STATUS.lock().unwrap().clone();
+    // Prefer live HARD_SETTINGS / LocalConfig over a possibly stale IPC cache so
+    // remote connection-mode commands refresh the panel/UI without waiting for a poll.
+    status.connection_mode = config::connection_mode().to_owned();
+    status.connection_mode_revision = LocalConfig::get_connection_mode_revision();
+    status
+}
+
+/// Apply a remote connection-mode change that landed in this process (sync/telemetry).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn apply_connection_mode_locally(mode: &str) {
+    LocalConfig::reload_connection_mode_policy();
+    {
+        let mut status = UI_STATUS.lock().unwrap();
+        status.connection_mode = mode.to_owned();
+        status.connection_mode_revision = LocalConfig::get_connection_mode_revision();
+    }
+    if mode == "incoming-only" {
+        #[cfg(feature = "flutter")]
+        crate::flutter::sessions::close_outgoing_sessions();
+    }
 }
 
 #[inline]
@@ -1473,6 +1495,7 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                 }
                             }
                             Ok(Some(ipc::Data::ConnectionModeChanged(Some(mode)))) => {
+                                LocalConfig::reload_connection_mode_policy();
                                 if mode == "incoming-only" {
                                     #[cfg(feature = "flutter")]
                                     crate::flutter::sessions::close_outgoing_sessions();

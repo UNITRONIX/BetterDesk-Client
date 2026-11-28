@@ -87,6 +87,21 @@ def apply_version(root: Path, version: str, build_number: int) -> None:
         raise SystemExit("Could not update version in flutter/pubspec.yaml")
     pubspec_path.write_text(updated, encoding="utf-8")
 
+    # Keep the portable packer crate in sync so agent/portable artifacts report
+    # the same version string as Settings → About (crate::VERSION / pubspec).
+    portable_path = root / "libs" / "portable" / "Cargo.toml"
+    if portable_path.is_file():
+        portable = portable_path.read_text(encoding="utf-8")
+        updated_portable, portable_count = re.subn(
+            r'(^version\s*=\s*)"[^"]+"',
+            rf'\1"{version}"',
+            portable,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        if portable_count == 1:
+            portable_path.write_text(updated_portable, encoding="utf-8")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

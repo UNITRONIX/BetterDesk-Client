@@ -29,9 +29,9 @@ use std::{
 
 pub type SessionID = uuid::Uuid;
 
-/// Pending pairing input (`"host\ncode"` or JSON), set by the dialog before it asks for a
-/// redeem. Kept in a static because `mainGetCommon`/`mainSetCommon` are the only FFI
-/// surface available without regenerating the bridge, and the dialog is modal.
+// Pending pairing input ("host\ncode" or JSON), set by the dialog before it asks for a
+// redeem. Kept in a static because mainGetCommon/mainSetCommon are the only FFI
+// surface available without regenerating the bridge, and the dialog is modal.
 lazy_static::lazy_static! {
     static ref PAIRING_INPUT: std::sync::Mutex<(String, String)> =
         std::sync::Mutex::new((String::new(), String::new()));

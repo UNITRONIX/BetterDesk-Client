@@ -129,9 +129,12 @@ jobs:
         run: |
           $version = "${{ inputs.version }}"
           if ([string]::IsNullOrWhiteSpace($version)) {
-            $version = python scripts/prepare_release_version.py --channel dev
+            $version = python scripts/prepare_release_version.py --channel dev --run-number $env:GITHUB_RUN_NUMBER
           }
           python scripts/prepare_release_version.py --version $version --build-number $env:GITHUB_RUN_NUMBER --apply
+          python scripts/validate_release_metadata.py --version $version
+          Get-Content Cargo.toml | Select-String -Pattern '^version\s*='
+          Get-Content flutter/pubspec.yaml | Select-String -Pattern '^version:'
           "VERSION=$version" >> $env:GITHUB_ENV
           "BETTERDESK_MSI_REVISION=${{ inputs.msi-revision || 0 }}" >> $env:GITHUB_ENV
 
@@ -508,12 +511,15 @@ jobs:
           set -euo pipefail
           version="${{ inputs.version }}"
           if [ -z "${version}" ]; then
-            version="$(python3 scripts/prepare_release_version.py --channel dev)"
+            version="$(python3 scripts/prepare_release_version.py --channel dev --run-number "${GITHUB_RUN_NUMBER}")"
           fi
           python3 scripts/prepare_release_version.py \
             --version "${version}" \
             --build-number "${GITHUB_RUN_NUMBER}" \
             --apply
+          python3 scripts/validate_release_metadata.py --version "${version}"
+          grep -E '^version\s*=' Cargo.toml
+          grep -E '^version:' flutter/pubspec.yaml
           echo "VERSION=${version}" >> "${GITHUB_ENV}"
 
       - name: Import the codesign cert
@@ -756,12 +762,15 @@ jobs:
           set -euo pipefail
           version="${{ inputs.version }}"
           if [ -z "${version}" ]; then
-            version="$(python3 scripts/prepare_release_version.py --channel dev)"
+            version="$(python3 scripts/prepare_release_version.py --channel dev --run-number "${GITHUB_RUN_NUMBER}")"
           fi
           python3 scripts/prepare_release_version.py \
             --version "${version}" \
             --build-number "${GITHUB_RUN_NUMBER}" \
             --apply
+          python3 scripts/validate_release_metadata.py --version "${version}"
+          grep -E '^version\s*=' Cargo.toml
+          grep -E '^version:' flutter/pubspec.yaml
           echo "VERSION=${version}" >> "${GITHUB_ENV}"
 
       - name: Set Swap Space

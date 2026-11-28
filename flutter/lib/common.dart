@@ -2091,7 +2091,14 @@ Future<bool> restoreWindowPosition(WindowType type,
     }
   }
 
-  final size = await _adjustRestoreMainWindowSize(lpos.width, lpos.height);
+  var size = await _adjustRestoreMainWindowSize(lpos.width, lpos.height);
+  // Incoming-only saves a ~280px frame; after switching back to normal that
+  // frame must not be restored or the main window stays crushed/unusable.
+  if (type == WindowType.Main &&
+      !bind.isIncomingOnly() &&
+      (size.width < 700 || size.height < 500)) {
+    size = const Size(800, 600);
+  }
   final offsetLeftTop = await _adjustRestoreMainWindowOffset(
     lpos.offsetWidth,
     lpos.offsetHeight,

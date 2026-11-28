@@ -65,7 +65,9 @@ enum SettingsTabKey {
 
 class DesktopSettingPage extends StatefulWidget {
   final SettingsTabKey initialTabkey;
-  static final List<SettingsTabKey> tabKeys = [
+  /// Recomputed on each access so normal ↔ incoming-only mode switches
+  /// refresh which settings sections are available (display / updates).
+  static List<SettingsTabKey> get tabKeys => [
     if (bind.mainGetBuildinOption(key: kOptionHideGeneralSetting) != 'Y')
       SettingsTabKey.general,
     if (!isWeb &&
@@ -425,8 +427,13 @@ class _General extends StatefulWidget {
 }
 
 class _GeneralState extends State<_General> {
-  final RxBool serviceStop =
-      isWeb ? RxBool(false) : Get.find<RxBool>(tag: 'stop-service');
+  // After mode remounts, stop-service may briefly be unregistered; avoid a
+  // hard Get.find crash that leaves the General pane blank.
+  final RxBool serviceStop = isWeb
+      ? RxBool(false)
+      : (Get.isRegistered<RxBool>(tag: 'stop-service')
+          ? Get.find<RxBool>(tag: 'stop-service')
+          : false.obs);
   RxBool serviceBtnEnabled = true.obs;
   final GlobalKey _minToolbarOptionKey = GlobalKey();
 
