@@ -35,6 +35,8 @@ pub type SessionID = uuid::Uuid;
 lazy_static::lazy_static! {
     static ref PAIRING_INPUT: std::sync::Mutex<(String, String)> =
         std::sync::Mutex::new((String::new(), String::new()));
+    static ref HELP_REQUEST_MESSAGE: std::sync::Mutex<String> =
+        std::sync::Mutex::new(String::new());
 }
 
 /// Run a pairing request using the stashed input. Returns the outcome JSON.
@@ -2771,6 +2773,14 @@ pub fn main_get_common(key: String) -> String {
         return run_pairing(false);
     } else if key == "pairing-preview" {
         return run_pairing(true);
+    } else if key == "help-request" {
+        // Support Agent home → "Request help". Optional message is stashed via
+        // mainSetCommon(key: 'help-request-message').
+        let message = {
+            let guard = HELP_REQUEST_MESSAGE.lock().unwrap_or_else(|e| e.into_inner());
+            guard.clone()
+        };
+        return crate::hbbs_http::betterdesk::submit_help_request_json(&message);
     } else if key == "secrets-store-diagnostics" {
         return crate::secure_store::diagnostics_json();
     } else {
@@ -2850,6 +2860,10 @@ pub fn main_set_common(_key: String, _value: String) {
         let host = parts.next().unwrap_or_default().to_owned();
         let code = parts.next().unwrap_or_default().to_owned();
         *PAIRING_INPUT.lock().unwrap_or_else(|e| e.into_inner()) = (host, code);
+        return;
+    }
+    if _key == "help-request-message" {
+        *HELP_REQUEST_MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = _value;
         return;
     }
     if _key == "update-check-force" {

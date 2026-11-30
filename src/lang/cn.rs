@@ -1,4 +1,4 @@
-lazy_static::lazy_static! {
+﻿lazy_static::lazy_static! {
 pub static ref T: std::collections::HashMap<&'static str, &'static str> =
     [
         ("Status", "状态"),
@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Device credential: not issued yet", "设备凭据：尚未签发"),
         ("Enrollment token", "注册令牌"),
         ("Clear token", "清除令牌"),
+        ("Request help", ""),
+        ("Help request sent", ""),
+        ("Could not send help request", ""),
+        ("Device is not enrolled yet", ""),
+        ("Connect with a code first", ""),
+        ("Enter the server address, for example desk.example.com or 192.168.1.10", ""),
+        ("The server did not respond in time. Check the address and try again.", ""),
     ].iter().cloned().collect();
 }

@@ -1,4 +1,4 @@
-lazy_static::lazy_static! {
+﻿lazy_static::lazy_static! {
 pub static ref T: std::collections::HashMap<&'static str, &'static str> =
     [
         ("Status", "நிலை"),
@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Device credential: not issued yet", "சாதனச் சான்று: இன்னும் வழங்கப்படவில்லை"),
         ("Enrollment token", "பதிவு டோக்கன்"),
         ("Clear token", "டோக்கனை அழி"),
+        ("Request help", ""),
+        ("Help request sent", ""),
+        ("Could not send help request", ""),
+        ("Device is not enrolled yet", ""),
+        ("Connect with a code first", ""),
+        ("Enter the server address, for example desk.example.com or 192.168.1.10", ""),
+        ("The server did not respond in time. Check the address and try again.", ""),
     ].iter().cloned().collect();
 }

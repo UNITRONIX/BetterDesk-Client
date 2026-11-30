@@ -816,6 +816,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Device credential: not issued yet", "ڈیوائس اسناد: ابھی جاری نہیں ہوئیں"),
         ("Enrollment token", "رجسٹریشن ٹوکن"),
         ("Clear token", "ٹوکن صاف کریں"),
+        ("Request help", ""),
+        ("Help request sent", ""),
+        ("Could not send help request", ""),
+        ("Device is not enrolled yet", ""),
+        ("Connect with a code first", ""),
+        ("Enter the server address, for example desk.example.com or 192.168.1.10", ""),
+        ("The server did not respond in time. Check the address and try again.", ""),
     ].iter().cloned().collect();
 }
 

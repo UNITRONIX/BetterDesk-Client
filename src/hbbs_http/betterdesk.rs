@@ -511,6 +511,39 @@ fn store_device_token(token: &str) {
     log::info!("BetterDesk device credential stored (len={})", token.len());
 }
 
+/// Persist enrollment status / device token returned by pairing redeem.
+///
+/// Called before background `/api/devices/register` so the Support UI and
+/// help-request path see the redeem outcome immediately.
+pub fn apply_pairing_enrollment(status: &str, issued_device_token: &str) {
+    let status = status.trim();
+    if !status.is_empty() {
+        LocalConfig::set_option(OPTION_ENROLLMENT_STATUS.to_owned(), status.to_owned());
+        LocalConfig::set_option(
+            OPTION_ENROLLMENT_LAST_ATTEMPT.to_owned(),
+            format!("{}", hbb_common::get_time()),
+        );
+        LocalConfig::set_option(OPTION_ENROLLMENT_MESSAGE.to_owned(), String::new());
+    }
+    if !issued_device_token.trim().is_empty() {
+        store_device_token(issued_device_token);
+    }
+    reset_enrollment_backoff();
+}
+
+/// Drop device-bound credentials when re-pairing to a different server/host.
+pub fn clear_credentials_for_re_pair() {
+    if !device_token().is_empty() {
+        LocalConfig::set_option(OPTION_DEVICE_TOKEN.to_owned(), String::new());
+    }
+    clear_enrollment_token();
+    LocalConfig::set_option(OPTION_ENROLLMENT_STATUS.to_owned(), String::new());
+    LocalConfig::set_option(OPTION_ENROLLMENT_MESSAGE.to_owned(), String::new());
+    LocalConfig::set_option(OPTION_ENROLLMENT_LAST_ATTEMPT.to_owned(), String::new());
+    reset_enrollment_backoff();
+    log::info!("BetterDesk credentials cleared for re-pair");
+}
+
 /// Last server message for the current state (empty when there is none).
 pub fn enrollment_message() -> String {
     LocalConfig::get_option(OPTION_ENROLLMENT_MESSAGE)
@@ -593,7 +626,9 @@ pub async fn sync_device_enrollment() {
     if device_id.is_empty() {
         return;
     }
-    let device_uuid = String::from_utf8_lossy(&hbb_common::get_uuid()).into_owned();
+    // Must match pairing redeem / heartbeat: encode64(get_uuid()). utf8_lossy made the
+    // same machine look like two different devices and triggered identity_conflict.
+    let device_uuid = crate::encode64(hbb_common::get_uuid());
 
     let mut body = serde_json::json!({
         "device_id": device_id,
@@ -897,6 +932,83 @@ fn write_logo_payload(logo: &BrandingLogoPayload) -> ResultType<PathBuf> {
     }
     fs::write(&path, raw)?;
     Ok(path)
+}
+
+/// POST `{api}/api/devices/self/help-request` — notify operators that this
+/// Support Agent needs assistance. Requires an issued device token.
+pub async fn submit_help_request(message: &str) -> ResultType<i64> {
+    let base = api_base();
+    if base.is_empty() {
+        bail!("BetterDesk API server is not configured");
+    }
+    let device_id = Config::get_id();
+    if device_id.is_empty() {
+        bail!("device id missing");
+    }
+    let token = device_token();
+    if token.is_empty() {
+        bail!("device not enrolled");
+    }
+    let mut text = message.trim().to_owned();
+    if text.is_empty() {
+        text = "Assistance requested".to_owned();
+    }
+    if text.len() > 2048 {
+        text.truncate(2048);
+    }
+    let hostname = hbb_common::whoami::fallible::hostname().unwrap_or_default();
+    let url = format!("{base}/api/devices/self/help-request");
+    let client = create_http_client_async_with_url(&url).await;
+    let body = serde_json::json!({
+        "device_id": device_id,
+        "device_token": token,
+        "hostname": hostname,
+        "message": text,
+    });
+    let resp = client.post(&url).json(&body).send().await?;
+    let status = resp.status();
+    let text_body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("help request failed: HTTP {status} {text_body}");
+    }
+    let parsed: Value = serde_json::from_str(&text_body).unwrap_or(Value::Null);
+    Ok(parsed
+        .get("id")
+        .and_then(|v| v.as_i64().or_else(|| v.as_u64().map(|u| u as i64)))
+        .unwrap_or(0))
+}
+
+/// Sync FFI wrapper around [`submit_help_request`]. Returns JSON
+/// `{"ok":true,"id":…}` or `{"ok":false,"error_key":…}`.
+pub fn submit_help_request_json(message: &str) -> String {
+    let runtime = match hbb_common::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            log::warn!("help request runtime failed: {err}");
+            return serde_json::json!({
+                "ok": false,
+                "error_key": "help-request-failed",
+            })
+            .to_string();
+        }
+    };
+    match runtime.block_on(submit_help_request(message)) {
+        Ok(id) => serde_json::json!({ "ok": true, "id": id }).to_string(),
+        Err(err) => {
+            let key = if err.to_string().contains("not enrolled") {
+                "help-request-not-enrolled"
+            } else if err.to_string().contains("not configured") {
+                "help-request-not-configured"
+            } else {
+                "help-request-failed"
+            };
+            log::warn!("help request failed: {err}");
+            serde_json::json!({ "ok": false, "error_key": key }).to_string()
+        }
+    }
 }
 
 async fn download_logo_url(url: &str) -> ResultType<PathBuf> {

@@ -2704,7 +2704,7 @@ pub fn load_custom_client() {
     }
     if is_generic_support_client() {
         apply_custom_client_map(
-            br#"{"app-name":"BetterDesk Support Agent","conn-type":"incoming","disable-settings":"N","override-settings":{"hide-server-settings":"N","hide-help-cards":"N"}}"#,
+            br#"{"app-name":"BetterDesk Support Agent","conn-type":"incoming","disable-settings":"N","disable-installation":"Y","override-settings":{"hide-server-settings":"N","hide-help-cards":"Y"}}"#,
         );
         return;
     }

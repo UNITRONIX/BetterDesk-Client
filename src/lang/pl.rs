@@ -1,4 +1,4 @@
-lazy_static::lazy_static! {
+﻿lazy_static::lazy_static! {
 pub static ref T: std::collections::HashMap<&'static str, &'static str> =
     [
         ("Status", "Status"),
@@ -809,7 +809,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Type the server address and the 6-character code shown in the BetterDesk console.", "Wpisz adres serwera i 6-znakowy kod z konsoli BetterDesk."),
         ("The code must be 6 characters (letters and digits, no 0, 1, O, I, L, U)", "Kod musi mieć 6 znaków (litery i cyfry, bez 0, 1, O, I, L, U)"),
         ("The code is invalid or has expired", "Kod jest nieprawidłowy lub wygasł"),
-        ("Enter the server address, for example desk.example.com", "Wpisz adres serwera, np. desk.example.com"),
+        ("Enter the server address, for example desk.example.com", "Wpisz adres serwera, np. desk.example.com lub IP"),
         ("The server answered with a different address. Check the address and try again.", "Serwer odpowiedział innym adresem. Sprawdź adres i spróbuj ponownie."),
         ("This device has no ID yet. Start the service and try again.", "To urządzenie nie ma jeszcze ID. Uruchom usługę i spróbuj ponownie."),
         ("Could not reach the server. Check the address and that HTTPS is enabled.", "Nie można połączyć się z serwerem. Sprawdź adres i czy HTTPS jest włączone."),
@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Device credential: not issued yet", "Poświadczenie urządzenia: jeszcze nie wydane"),
         ("Enrollment token", "Token rejestracji"),
         ("Clear token", "Wyczyść token"),
+        ("Request help", "Poproś o pomoc"),
+        ("Help request sent", "Prośba o pomoc została wysłana"),
+        ("Could not send help request", "Nie udało się wysłać prośby o pomoc"),
+        ("Device is not enrolled yet", "Urządzenie nie jest jeszcze zarejestrowane"),
+        ("Connect with a code first", "Najpierw połącz kodem"),
+        ("Enter the server address, for example desk.example.com or 192.168.1.10", "Wpisz adres serwera, np. desk.example.com lub 192.168.1.10"),
+        ("The server did not respond in time. Check the address and try again.", "Serwer nie odpowiedział na czas. Sprawdź adres i spróbuj ponownie."),
     ].iter().cloned().collect();
 }

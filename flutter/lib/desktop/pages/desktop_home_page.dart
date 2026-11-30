@@ -20,8 +20,6 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_hbb/utils/platform_channel.dart';
 import 'package:get/get.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
@@ -53,11 +51,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   var watchIsCanRecordAudio = false;
   Timer? _updateTimer;
   bool isCardClosed = false;
-  final _genericServerController = TextEditingController();
-  var _genericSetupBusy = false;
-  var _genericSetupMessage = '';
-  var _genericSetupDialogShown = false;
-  var _genericSelfSignedAvailable = false;
+  var _genericSetupWindowOpened = false;
 
   final RxBool _editHover = false.obs;
   final RxBool _block = false.obs;
@@ -105,9 +99,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: loadLogo(),
       ),
       buildTip(context),
-      if (isGenericSupport) buildGenericSupportSetup(context),
+      if (isGenericSupport) buildGenericSupportPairingButton(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (isIncomingOnly &&
+          bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty)
+        buildRequestHelpButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -201,261 +198,69 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  Widget buildGenericSupportSetup(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor.withOpacity(.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Connect BetterDesk Support',
-              style: theme.textTheme.titleSmall),
-          const SizedBox(height: 6),
-          const Text(
-            'Enter the public BetterDesk address. The server will provide the remaining configuration after activation.',
-            style: TextStyle(fontSize: 11),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _genericServerController,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'BetterDesk server',
-              hintText: 'https://support.example.com',
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _genericSetupBusy ? null : _configureGenericSupport,
-              child: _genericSetupBusy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Connect'),
-            ),
-          ),
-          if (_genericSetupMessage.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(_genericSetupMessage,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: theme.colorScheme.error,
-                )),
-          ],
-          if (_genericSelfSignedAvailable) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: _genericSetupBusy
-                  ? null
-                  : () => _configureGenericSupport(acceptSelfSigned: true),
-              child: const Text('Accept self-signed certificate'),
-            ),
-          ],
-        ],
+  Widget buildGenericSupportPairingButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _openGenericSupportPairingWindow,
+          icon: const Icon(Icons.link, size: 16),
+          label: Text(translate('Connect with a code')),
+        ),
       ),
     );
   }
 
-  void _showGenericSupportSetupDialog() {
-    if (_genericSetupDialogShown ||
-        bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty) {
+  Widget buildRequestHelpButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: () => _submitHelpRequest(context),
+          icon: const Icon(Icons.support_agent, size: 16),
+          label: Text(translate('Request help')),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitHelpRequest(BuildContext context) async {
+    try {
+      await bind.mainSetCommon(key: 'help-request-message', value: '');
+      final raw = await bind.mainGetCommon(key: 'help-request');
+      final result = jsonDecode(raw);
+      if (result is Map && result['ok'] == true) {
+        showToast(translate('Help request sent'));
+      } else {
+        final key = (result is Map ? result['error_key'] : null)?.toString() ??
+            'help-request-failed';
+        showToast(translate(_helpRequestErrorText(key)));
+      }
+    } catch (e) {
+      debugPrint('help request failed: $e');
+      showToast(translate('Could not send help request'));
+    }
+  }
+
+  String _helpRequestErrorText(String key) {
+    switch (key) {
+      case 'help-request-not-enrolled':
+        return 'Device is not enrolled yet';
+      case 'help-request-not-configured':
+        return 'Connect with a code first';
+      default:
+        return 'Could not send help request';
+    }
+  }
+
+  Future<void> _openGenericSupportPairingWindow() async {
+    if (bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty) {
       return;
     }
-    _genericSetupDialogShown = true;
-
-    var dialogBusy = false;
-    var dialogMessage = '';
-    var dialogSelfSignedAvailable = false;
-
-    Future<void> submit(StateSetter setDialogState, VoidCallback close,
-        {bool acceptSelfSigned = false}) async {
-      if (dialogBusy) {
-        return;
-      }
-      setDialogState(() => dialogBusy = true);
-      final configured =
-          await _configureGenericSupport(acceptSelfSigned: acceptSelfSigned);
-      if (!mounted) {
-        return;
-      }
-      if (configured) {
-        close();
-        return;
-      }
-      setDialogState(() {
-        dialogBusy = false;
-        dialogMessage = _genericSetupMessage;
-        dialogSelfSignedAvailable = _genericSelfSignedAvailable;
-      });
-    }
-
-    gFFI.dialogManager.show((setState, close, context) {
-      return CustomAlertDialog(
-        title: const Text('Connect BetterDesk Support'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter the public BetterDesk address. The server will provide the remaining configuration after activation.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _genericServerController,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: 'BetterDesk server',
-                hintText: 'https://support.example.com',
-                errorText: dialogMessage.isEmpty ? null : dialogMessage,
-              ),
-              onChanged: (_) {
-                if (dialogMessage.isNotEmpty) {
-                  setState(() => dialogMessage = '');
-                }
-              },
-              onSubmitted: (_) => submit(setState, close),
-            ),
-            if (dialogSelfSignedAvailable) ...[
-              const SizedBox(height: 12),
-              const Text(
-                'This server uses a self-signed certificate. Accept it only if you trust this server.',
-                style: TextStyle(color: Colors.orange),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          dialogButton('Cancel', onPressed: close, isOutline: true),
-          if (dialogSelfSignedAvailable)
-            dialogButton(
-              'Accept self-signed certificate',
-              onPressed: dialogBusy
-                  ? null
-                  : () => submit(setState, close, acceptSelfSigned: true),
-            ),
-          dialogButton(
-            'Connect',
-            onPressed: dialogBusy ? null : () => submit(setState, close),
-          ),
-        ],
-        onSubmit: dialogBusy ? null : () => submit(setState, close),
-        onCancel: close,
-      );
-    },
-        clickMaskDismiss: false,
-        backDismiss: false,
-        tag: 'generic-support-setup');
-  }
-
-  String _genericSupportSetupError(Object error) {
-    final raw = error.toString();
-    if (raw.contains('CERTIFICATE_VERIFY_FAILED') ||
-        raw.contains('HandshakeException')) {
-      return 'The BetterDesk HTTPS certificate could not be verified. Ask the administrator to configure a trusted certificate.';
-    }
-    if (raw.contains('SocketException') || raw.contains('timed out')) {
-      return 'The BetterDesk server could not be reached. Check the address and network connection.';
-    }
-    return 'Could not connect to the BetterDesk server. Check the address and try again.';
-  }
-
-  Future<http.Response> _fetchGenericServerKey(Uri uri,
-      {required bool acceptSelfSigned}) async {
-    if (!acceptSelfSigned || uri.scheme.toLowerCase() != 'https') {
-      return http.get(uri);
-    }
-    final expectedPort = uri.hasPort ? uri.port : 443;
-    final httpClient = HttpClient()
-      ..badCertificateCallback = (certificate, host, port) {
-        return host == uri.host &&
-            port == expectedPort &&
-            certificate.subject == certificate.issuer;
-      };
-    final client = IOClient(httpClient);
-    try {
-      return await client.get(uri);
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<bool> _configureGenericSupport({bool acceptSelfSigned = false}) async {
-    final input = _genericServerController.text.trim();
-    Uri? parsed;
-    try {
-      parsed = Uri.parse(input);
-    } catch (_) {}
-    if (parsed == null ||
-        !parsed.hasAuthority ||
-        !{'http', 'https'}.contains(parsed.scheme.toLowerCase())) {
-      setState(
-          () => _genericSetupMessage = 'Use a valid http(s) server address.');
-      return false;
-    }
-    if (!acceptSelfSigned) {
-      setState(() => _genericSelfSignedAvailable = false);
-    }
-    final origin = Uri(
-      scheme: parsed.scheme.toLowerCase(),
-      host: parsed.host,
-      port: parsed.hasPort ? parsed.port : null,
-    ).toString().replaceFirst(RegExp(r'/$'), '');
-    setState(() {
-      _genericSetupBusy = true;
-      _genericSetupMessage = '';
-    });
-    try {
-      final response = await _fetchGenericServerKey(
-          Uri.parse('$origin/api/server-key'),
-          acceptSelfSigned: acceptSelfSigned);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('Server key request failed (${response.statusCode}).');
-      }
-      final decoded = jsonDecode(response.body);
-      final serverKey = decoded is Map ? (decoded['key'] ?? '') : '';
-      if (serverKey is! String || serverKey.trim().isEmpty) {
-        throw Exception('The server did not return its public key.');
-      }
-      final authority = parsed.host +
-          (parsed.hasPort ? ':${parsed.port}' : '');
-      await bind.mainSetOption(key: 'custom-rendezvous-server', value: authority);
-      await bind.mainSetOption(key: 'relay-server', value: authority);
-      await bind.mainSetOption(key: 'api-server', value: origin);
-      await bind.mainSetOption(key: 'key', value: serverKey.trim());
-      if (acceptSelfSigned) {
-        await bind.mainSetOption(
-            key: kOptionAllowInsecureTLSFallback, value: 'Y');
-      }
-      if (mounted) setState(() => _genericSetupMessage = '');
-      if (mounted) setState(() => _genericSelfSignedAvailable = false);
-      return true;
-    } catch (error) {
-      debugPrint('Generic Support setup failed: $error');
-      if (mounted) {
-        final raw = error.toString();
-        final isCertificateError = raw.contains('CERTIFICATE_VERIFY_FAILED') ||
-            raw.contains('HandshakeException');
-        setState(() {
-          _genericSelfSignedAvailable = !acceptSelfSigned && isCertificateError;
-          _genericSetupMessage = _genericSupportSetupError(error);
-        });
-      }
-      return false;
-    } finally {
-      if (mounted) setState(() => _genericSetupBusy = false);
-    }
+    await rustDeskWinManager.openSupportPairingWindow();
+    _genericSetupWindowOpened = true;
   }
 
   buildRightPane(BuildContext context) {
@@ -801,7 +606,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       return buildInstallCard("", systemError, "", () {});
     }
 
-    if (isWindows && !bind.isDisableInstallation()) {
+    // Support Agents (incoming-only / portable) intentionally skip the UAC
+    // install nudge — they are meant to run without installing.
+    if (isWindows && !bind.isDisableInstallation() && !bind.isIncomingOnly()) {
       if (!bind.mainIsInstalled()) {
         return buildInstallCard(
             "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
@@ -1123,6 +930,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             (await window_size.getScreenList()).map(screenToMap).toList());
       } else if (call.method == kWindowActionRebuild) {
         reloadCurrentWindow();
+      } else if (call.method == kWindowEventSupportPairingDone) {
+        _genericSetupWindowOpened = false;
+        if (mounted) {
+          setState(() {});
+          _updateWindowSize();
+        }
       } else if (call.method == kWindowEventShow) {
         await rustDeskWinManager.registerActiveWindow(call.arguments["id"]);
       } else if (call.method == kWindowEventHide) {
@@ -1186,7 +999,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         _updateWindowSize();
         if (bind.mainGetOptionSync(key: 'api-server').trim().isEmpty) {
           windowOnTop(null);
-          _showGenericSupportSetupDialog();
+          _openGenericSupportPairingWindow();
         }
       });
     }
@@ -1209,7 +1022,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
-    _genericServerController.dispose();
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();
