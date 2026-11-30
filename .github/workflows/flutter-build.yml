@@ -55,11 +55,15 @@ env:
   UPLOAD_ARTIFACT: "${{ inputs.upload-artifact }}"
   BETTERDESK_SUPPORT_CONFIG_B64: "${{ inputs.support-config-b64 }}"
   BETTERDESK_GENERIC_SUPPORT: "${{ inputs.generic-support && '1' || '' }}"
+  # Distinguishes Full vs Support artifacts when both builds run in one release workflow.
+  ARTIFACT_PREFIX: "${{ inputs.generic-support && 'support' || 'desktop' }}"
   SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}-2"
 
 jobs:
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
+    with:
+      artifact-prefix: ${{ inputs.generic-support && 'support' || 'desktop' }}
 
   build-RustDeskTempTopMostWindow:
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
@@ -77,6 +81,7 @@ jobs:
             }
     with:
       upload-artifact: ${{ inputs.upload-artifact }}
+      artifact-prefix: ${{ inputs.generic-support && 'support' || 'desktop' }}
       target: ${{ matrix.job.target }}
       configuration: Release
       platform: ${{ matrix.job.platform }}
@@ -147,7 +152,7 @@ jobs:
           # arm64 is on Flutter 3.44, so it needs the bridge generated with the same Flutter
           # (its *.freezed.dart must match the freezed the arm64 build resolves). x64 and every
           # other platform keep the default 3.22.3-generated bridge.
-          name: ${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+          name: ${{ env.ARTIFACT_PREFIX }}-${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
           path: ./
 
       - name: Install LLVM and Clang
@@ -345,14 +350,14 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         if: ${{ inputs.upload-artifact }}
         with:
-          name: ${{ matrix.job.arch == 'aarch64' && 'topmostwindow-artifacts-ARM64' || 'topmostwindow-artifacts-x64' }}
+          name: ${{ env.ARTIFACT_PREFIX }}-${{ matrix.job.arch == 'aarch64' && 'topmostwindow-artifacts-ARM64' || 'topmostwindow-artifacts-x64' }}
           path: "./rustdesk"
 
       - name: Upload unsigned
         if: env.UPLOAD_ARTIFACT == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rustdesk-unsigned-windows-${{ matrix.job.arch }}
+          name: ${{ env.ARTIFACT_PREFIX }}-rustdesk-unsigned-windows-${{ matrix.job.arch }}
           path: rustdesk
 
       - name: Sign rustdesk files
@@ -448,7 +453,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rustdesk-unsigned-msi-template-${{ matrix.job.arch }}
+          name: ${{ env.ARTIFACT_PREFIX }}-rustdesk-unsigned-msi-template-${{ matrix.job.arch }}
           path: ./msi-template
 
       - name: Sign rustdesk self-extracted file
@@ -461,7 +466,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: betterdesk-windows-installers-${{ matrix.job.arch }}
+          name: ${{ env.ARTIFACT_PREFIX }}-betterdesk-windows-installers-${{ matrix.job.arch }}
           path: |
             ./SignOutput/betterdesk-*.msi
             ./SignOutput/betterdesk-*.exe
@@ -611,7 +616,7 @@ jobs:
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: bridge-artifact
+          name: ${{ env.ARTIFACT_PREFIX }}-bridge-artifact
           path: ./
 
       - name: Setup vcpkg with Github Actions binary cache
@@ -676,7 +681,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: betterdesk-unsigned-macos-${{ matrix.job.arch }}
+          name: ${{ env.ARTIFACT_PREFIX }}-betterdesk-unsigned-macos-${{ matrix.job.arch }}
           path: |
             betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg
             betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-app.tar.gz
@@ -819,7 +824,7 @@ jobs:
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: bridge-artifact
+          name: ${{ env.ARTIFACT_PREFIX }}-bridge-artifact
           path: ./
 
       # vcpkg 2026.07.29's SPDX scripts require CMake 4.3+, but this ARM64 runner selects CMake 3.31.
@@ -863,7 +868,7 @@ jobs:
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: bridge-artifact
+          name: ${{ env.ARTIFACT_PREFIX }}-bridge-artifact
           path: ./
 
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8 # no release tag; commit 2026-05-26
@@ -1050,13 +1055,13 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: env.UPLOAD_ARTIFACT == 'true'
         with:
-          name: betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.deb
+          name: ${{ env.ARTIFACT_PREFIX }}-betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.deb
           path: betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.deb
 
       - name: Upload rpm packages
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: env.UPLOAD_ARTIFACT == 'true'
         with:
-          name: betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-rpms
+          name: ${{ env.ARTIFACT_PREFIX }}-betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-rpms
           path: |
             betterdesk-*.rpm

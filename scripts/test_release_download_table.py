@@ -179,6 +179,51 @@ def test_empty_asset_dir_is_rejected() -> None:
         check(not assets, "an empty directory must yield no assets, never a phantom link")
 
 
+SUPPORT_RELEASE_ASSETS = [
+    "betterdesk-support-generic-windows-x86_64.exe",
+    "betterdesk-support-generic-windows-x86_64.msi",
+    "betterdesk-support-generic-windows-x86_64.zip",
+    "betterdesk-support-generic-windows-aarch64.exe",
+    "betterdesk-support-generic-windows-aarch64.msi",
+    "betterdesk-support-generic-windows-aarch64.zip",
+    "betterdesk-support-generic-linux-x86_64.tar.gz",
+    "betterdesk-support-generic-linux-aarch64.tar.gz",
+    "betterdesk-support-generic-macos-x86_64.tar.gz",
+    "manifest.json",
+    "manifest.sig",
+    "SHA256SUMS",
+]
+
+
+def test_both_product_notes_include_full_and_support() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        desktop_dir = Path(tmp) / "desktop"
+        support_dir = Path(tmp) / "support"
+        desktop_dir.mkdir()
+        support_dir.mkdir()
+        for name in REAL_RELEASE_ASSETS:
+            (desktop_dir / name).write_text("x", encoding="utf-8")
+        for name in SUPPORT_RELEASE_ASSETS:
+            (support_dir / name).write_text("x", encoding="utf-8")
+        notes = gen.render_notes(
+            product="both",
+            asset_dir=desktop_dir,
+            support_dir=support_dir,
+            repo="UNITRONIX/BetterDesk-Client",
+            tag="v1.5.0",
+            release_name="BetterDesk 1.5.0",
+        )
+    check("### Full Client (BetterDesk Desktop)" in notes, "both notes need Full Client section")
+    check("### Incoming-only Support Agent" in notes, "both notes need Support section")
+    check("Also available:" not in notes, "unified notes must not cross-link separate products")
+    check("betterdesk-1.5.0-x86_64.msi" in notes, "both notes must link full MSI")
+    check(
+        "betterdesk-support-generic-windows-x86_64.msi" in notes,
+        "both notes must link support MSI",
+    )
+    check("betterdesk-template" not in notes, "unified notes must not link template MSI")
+
+
 def main() -> int:
     test_template_msi_is_not_an_installer()
     test_real_msi_is_an_installer()
@@ -186,6 +231,7 @@ def main() -> int:
     test_duplicate_slot_is_loud()
     test_every_arch_row_has_windows_and_linux()
     test_notes_keep_markdown_structure_and_utf8()
+    test_both_product_notes_include_full_and_support()
     if failures:
         print("release download table tests failed:", file=sys.stderr)
         for failure in failures:

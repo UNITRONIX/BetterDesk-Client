@@ -161,25 +161,32 @@ Z bake-in `api-server` (oba SKU):
 - Branding: `GET /api/branding` (~60 s) — panel **Main → Client Branding**
 - Enrollment: `POST /api/devices/register` z `device_type=betterdesk-desktop` (legacy) + `product_sku` / `conn_mode` / `tags` (managed → kolejka akceptacji; open → od razu)
 
-### CI: czyste klienty + szablony Generatora
+### CI: unified Full Client + Support Agent
 
-Jedyny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **tylko desktop**).
+Jedyny publiczny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **dwa warianty**: Full + generic Support).
 
 | Trigger | Zachowanie |
 |---------|------------|
-| Push na `master` (po aktualizacji) | Build + **development prerelease** `desktop/<ver>-dev.<run>+<sha>` z changelogiem |
-| Tag `desktop/*` | Build + prerelease pod tym tagiem |
+| Push na `master` / `main` | Build obu SKU + **stable** release `v<ver>` (+ companion `support-v<ver>` dla panelu) |
+| Push na `dev` | Build obu SKU + **development prerelease** `v<ver>-dev.<run>-<sha>` |
+| Tag `v*` (lub legacy `desktop/*`) | Build + release pod tym tagiem |
 | `workflow_dispatch` | Ręczny build / tag |
 
-Workflow `betterdesk-desktop-release.yml` buduje tylko pełny BetterDesk Client (`product_sku=betterdesk-desktop`, bez `custom.txt`, bez `conn-type: incoming`). Osobny `support-build.yml` jest wywoływany przez panel i buduje Support z konfiguracją embedded dla sześciu targetów; nie publikuje go jako stałego release z cudzym adresem serwera.
+Jeden GitHub Release zawiera:
+- pełny BetterDesk Client (`product_sku=betterdesk-desktop`, bez `custom.txt`)
+- generic Support Agent (`product_sku=betterdesk-support`, incoming-only, bez bake-in serwera)
+- opis z **dwoma tabelami** download (Full, potem Incoming-only)
 
-Zakres platform: **Windows / Linux / macOS** (x86_64 + aarch64). Brak jobów Android, iOS, AppImage, Flatpak, Sciter, DRM, web, F-Droid, nightly/tag upstream.
+Companion tag `support-v*` (te same assety Support + signed manifest) służy panelowi **BetterDesk Agents → Import latest release**. Osobny `betterdesk-support-generic-release.yml` jest deprecated. Embedded Support per klient nadal buduje `support-build.yml` (panel).
+
+Zakres platform: **Windows / Linux / macOS** (x86_64 + aarch64; macOS arm64 może być pominięty gdy brak runnera). Brak jobów Android, iOS, AppImage, Flatpak, Sciter, DRM, web, F-Droid, nightly/tag upstream.
 
 | Asset | Zawartość |
 |-------|-----------|
-| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Portable + instalatory Windows |
-| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Instalatory + portable Linux |
-| `betterdesk-*-macos-*.dmg` / `.tar.gz` | DMG + archiwum macOS |
+| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Full Client: portable + instalatory Windows |
+| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Full Client: instalatory + portable Linux |
+| `betterdesk-*-macos-*.dmg` / `.tar.gz` | Full Client: DMG + archiwum macOS |
+| `betterdesk-support-generic-{windows\|linux\|macos}-*` | Support Agent: ZIP/EXE/MSI / portable tar |
 | `generator-templates-*.tar.gz` + manifest | Czyste binaria pod konsolowy Generator |
 | `betterdesk-template-*.msi` | MSI template (cab2) |
 

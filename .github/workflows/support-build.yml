@@ -51,28 +51,28 @@ jobs:
       - name: Download Windows builds
         uses: actions/download-artifact@v4
         with:
-          pattern: rustdesk-unsigned-windows-*
+          pattern: desktop-rustdesk-unsigned-windows-*
           path: raw/windows
           merge-multiple: false
 
       - name: Download macOS builds
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-unsigned-macos-*
+          pattern: desktop-betterdesk-unsigned-macos-*
           path: raw/macos
           merge-multiple: false
 
       - name: Download Linux x86_64 build
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-*-x86_64.deb
+          pattern: desktop-betterdesk-*-x86_64.deb
           path: raw/linux-x86_64
           merge-multiple: true
 
       - name: Download Linux aarch64 build
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-*-aarch64.deb
+          pattern: desktop-betterdesk-*-aarch64.deb
           path: raw/linux-aarch64
           merge-multiple: true
 
@@ -86,7 +86,10 @@ jobs:
           mkdir -p out
 
           for arch in x86_64 aarch64; do
-            src="$(find "raw/windows" -type d -path "*rustdesk-unsigned-windows-${arch}/rustdesk" -print -quit)"
+            src="$(find "raw/windows" -type d -path "*desktop-rustdesk-unsigned-windows-${arch}/rustdesk" -print -quit)"
+            if [ -z "${src}" ]; then
+              src="$(find "raw/windows" -type d -path "*rustdesk-unsigned-windows-${arch}/rustdesk" -print -quit)"
+            fi
             test -n "${src}"
             mkdir -p "stage/windows-${arch}"
             cp -a "${src}/." "stage/windows-${arch}/"

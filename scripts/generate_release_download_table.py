@@ -186,6 +186,25 @@ def render_table(
     return "\n".join(lines)
 
 
+def _other_assets(*, product: str, asset_dir: Path, repo: str, tag: str) -> list[str]:
+    other: list[str] = []
+    for path in sorted(asset_dir.iterdir()):
+        if not path.is_file():
+            continue
+        name = path.name
+        if product == "desktop":
+            if name.startswith("generator-templates") and name.endswith(".tar.gz"):
+                other.append(f"- [{name}]({_url(repo, tag, name)}) — clean Generator templates")
+            elif name.endswith("generator-manifest.json"):
+                other.append(f"- [{name}]({_url(repo, tag, name)}) — clean Generator templates")
+            elif name == "betterdesk-desktop-manifest.json":
+                other.append(f"- [{name}]({_url(repo, tag, name)}) — desktop release manifest")
+        else:
+            if name in ("manifest.json", "manifest.sig", "SHA256SUMS"):
+                other.append(f"- [{name}]({_url(repo, tag, name)})")
+    return other
+
+
 def render_notes(
     *,
     product: str,
@@ -195,7 +214,44 @@ def render_notes(
     release_name: str,
     commit: str = "",
     extra_md: str = "",
+    support_dir: Path | None = None,
 ) -> str:
+    if product == "both":
+        if support_dir is None:
+            print("error: --product both requires --support-dir", file=sys.stderr)
+            raise SystemExit(2)
+        desktop_assets = index_assets(asset_dir, "desktop")
+        support_assets = index_assets(support_dir, "support")
+        parts = [
+            f"## {release_name}",
+            "",
+            "Official **BetterDesk** build — full desktop client and generic incoming-only Support Agent.",
+            "",
+        ]
+        if commit:
+            parts.append(f"- Commit: `{commit}`")
+            parts.append(f"- Tag: `{tag}`")
+            parts.append("")
+        parts.append(
+            render_table(product="desktop", assets=desktop_assets, repo=repo, tag=tag)
+        )
+        parts.append(
+            render_table(product="support", assets=support_assets, repo=repo, tag=tag)
+        )
+        other = _other_assets(product="desktop", asset_dir=asset_dir, repo=repo, tag=tag)
+        other.extend(
+            _other_assets(product="support", asset_dir=support_dir, repo=repo, tag=tag)
+        )
+        if other:
+            parts.append("### Other assets")
+            parts.append("")
+            parts.extend(other)
+            parts.append("")
+        if extra_md.strip():
+            parts.append(extra_md.strip())
+            parts.append("")
+        return "\n".join(parts).rstrip() + "\n"
+
     assets = index_assets(asset_dir, product)
     parts = [
         f"## {release_name}",
@@ -227,21 +283,7 @@ def render_notes(
     # Only files present in the staged directory are listed. An earlier version linked
     # `generator-templates-*.tar.gz.sha256` unconditionally, but the publish step does not
     # attach that file, so the link 404'd in every release.
-    other = []
-    for path in sorted(asset_dir.iterdir()):
-        if not path.is_file():
-            continue
-        name = path.name
-        if product == "desktop":
-            if name.startswith("generator-templates") and name.endswith(".tar.gz"):
-                other.append(f"- [{name}]({_url(repo, tag, name)}) — clean Generator templates")
-            elif name.endswith("generator-manifest.json"):
-                other.append(f"- [{name}]({_url(repo, tag, name)}) — clean Generator templates")
-            elif name == "betterdesk-desktop-manifest.json":
-                other.append(f"- [{name}]({_url(repo, tag, name)}) — desktop release manifest")
-        else:
-            if name in ("manifest.json", "manifest.sig", "SHA256SUMS"):
-                other.append(f"- [{name}]({_url(repo, tag, name)})")
+    other = _other_assets(product=product, asset_dir=asset_dir, repo=repo, tag=tag)
     if other:
         parts.append("### Other assets")
         parts.append("")
@@ -265,7 +307,7 @@ def render_notes(
                 "### Also available: Full Client",
                 "",
                 "Full BetterDesk desktop clients (EXE / MSI / DEB / DMG) are published as "
-                f"`desktop/*` releases — see [Releases](https://github.com/{repo}/releases).",
+                f"`v*` releases — see [Releases](https://github.com/{repo}/releases).",
                 "",
             ]
         )
@@ -279,8 +321,19 @@ def render_notes(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--product", choices=("desktop", "support"), required=True)
-    parser.add_argument("--asset-dir", type=Path, required=True)
+    parser.add_argument("--product", choices=("desktop", "support", "both"), required=True)
+    parser.add_argument(
+        "--asset-dir",
+        type=Path,
+        required=True,
+        help="Desktop assets for --product desktop|both; Support assets for --product support",
+    )
+    parser.add_argument(
+        "--support-dir",
+        type=Path,
+        default=None,
+        help="Support Agent asset directory (required with --product both)",
+    )
     parser.add_argument("--repo", default="UNITRONIX/BetterDesk-Client")
     parser.add_argument("--tag", required=True)
     parser.add_argument("--release-name", required=True)
@@ -289,6 +342,9 @@ def main() -> int:
     parser.add_argument("--extra-md-file", type=Path, default=None)
     parser.add_argument("-o", "--output", type=Path, required=True)
     args = parser.parse_args()
+
+    if args.product == "both" and args.support_dir is None:
+        parser.error("--support-dir is required with --product both")
 
     extra = args.extra_md
     if args.extra_md_file and args.extra_md_file.is_file():
@@ -302,6 +358,7 @@ def main() -> int:
         release_name=args.release_name,
         commit=args.commit,
         extra_md=extra,
+        support_dir=args.support_dir,
     )
     args.output.write_text(notes, encoding="utf-8")
     print(f"Wrote {args.output} ({len(notes)} bytes)")

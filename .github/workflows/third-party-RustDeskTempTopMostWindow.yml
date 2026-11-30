@@ -6,6 +6,10 @@ on:
         upload-artifact:
           type: boolean
           default: true
+        artifact-prefix:
+          description: 'Prefix for uploaded artifacts (avoids collisions when two builds share a run)'
+          type: string
+          default: 'desktop'
         target:
             description: 'Target'
             required: true
@@ -54,6 +58,6 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ inputs.upload-artifact }}
         with:
-            name: topmostwindow-artifacts-${{ inputs.platform }}
+            name: ${{ inputs.artifact-prefix }}-topmostwindow-artifacts-${{ inputs.platform }}
             path: |
               ./${{ env.build_output_dir }}/WindowInjection.dll
