@@ -460,12 +460,15 @@ jobs:
         run: |
           python3 scripts/test_release_download_table.py
           python3 scripts/test_generator_contract.py
+          # macOS arm64 is optional (no runner); pack with --allow-missing so the
+          # Generator archive can ship without that leg.
           python3 scripts/pack_generator_templates.py \
             --dist-root dist \
             --out dist/generator-templates \
             --version "${VERSION}" \
-            --archive
-          python3 scripts/validate_generator_templates.py --root dist/generator-templates
+            --archive \
+            --allow-missing
+          python3 scripts/validate_generator_templates.py --root dist/generator-templates --allow-missing
           cp dist/generator-templates-*.tar.gz dist/clean/
           cp dist/generator-templates-*.tar.gz.sha256 dist/clean/
           cp dist/generator-templates/manifest.json dist/clean/betterdesk-${VERSION}-generator-manifest.json

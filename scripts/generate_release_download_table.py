@@ -36,6 +36,11 @@ def _link(label: str, repo: str, tag: str, name: str | None) -> str:
     return f"[{label}]({_url(repo, tag, name)})"
 
 
+# Dev builds use `1.5.0-54`; stable builds use `1.5.0`. Keep the match non-greedy so
+# the arch token still anchors the end of the name.
+_DESKTOP_VERSION = r"\d[\w.-]*?"
+
+
 def _classify_desktop(name: str) -> tuple[str, str, str] | None:
     """Return (platform, arch, kind) for full desktop assets.
 
@@ -47,17 +52,23 @@ def _classify_desktop(name: str) -> tuple[str, str, str] | None:
     """
     if name.startswith("betterdesk-template") or "template" in name:
         return None
-    # betterdesk-1.5.0-x86_64.exe / .msi
-    m = re.match(r"^betterdesk-(\d[^-]*)-(x86_64|aarch64)\.(exe|msi)$", name)
+    # betterdesk-1.5.0-x86_64.exe / betterdesk-1.5.0-54-x86_64.msi
+    m = re.match(
+        rf"^betterdesk-({_DESKTOP_VERSION})-(x86_64|aarch64)\.(exe|msi)$",
+        name,
+    )
     if m:
         return "windows", m.group(2), m.group(3)
     # betterdesk-1.5.0-windows-x86_64.tar.gz
-    m = re.match(r"^betterdesk-(\d[^-]*)-windows-(x86_64|aarch64)\.tar\.gz$", name)
+    m = re.match(
+        rf"^betterdesk-({_DESKTOP_VERSION})-windows-(x86_64|aarch64)\.tar\.gz$",
+        name,
+    )
     if m:
         return "windows", m.group(2), "portable"
     # betterdesk-1.5.0-linux-x86_64.deb / .rpm / -suse.rpm / -portable.tar.gz
     m = re.match(
-        r"^betterdesk-(\d[^-]*)-linux-(x86_64|aarch64)(?:-(suse))?(\.deb|\.rpm|-portable\.tar\.gz)$",
+        rf"^betterdesk-({_DESKTOP_VERSION})-linux-(x86_64|aarch64)(?:-(suse))?(\.deb|\.rpm|-portable\.tar\.gz)$",
         name,
     )
     if m:
@@ -73,7 +84,10 @@ def _classify_desktop(name: str) -> tuple[str, str, str] | None:
         if ext == "-portable.tar.gz":
             return "linux", arch, "portable"
     # betterdesk-1.5.0-macos-x86_64.dmg / .tar.gz
-    m = re.match(r"^betterdesk-(\d[^-]*)-macos-(x86_64|aarch64)\.(dmg|tar\.gz)$", name)
+    m = re.match(
+        rf"^betterdesk-({_DESKTOP_VERSION})-macos-(x86_64|aarch64)\.(dmg|tar\.gz)$",
+        name,
+    )
     if m:
         kind = "dmg" if m.group(3) == "dmg" else "portable"
         return "macos", m.group(2), kind

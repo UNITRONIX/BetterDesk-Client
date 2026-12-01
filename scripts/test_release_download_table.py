@@ -78,6 +78,20 @@ def test_real_msi_is_an_installer() -> None:
         gen._classify_desktop("betterdesk-1.5.0-x86_64.msi") == ("windows", "x86_64", "msi"),
         "real MSI must be classified as windows/x86_64/msi",
     )
+    check(
+        gen._classify_desktop("betterdesk-1.5.0-54-x86_64.exe") == ("windows", "x86_64", "exe"),
+        "prerelease EXE must be classified as windows/x86_64/exe",
+    )
+    check(
+        gen._classify_desktop("betterdesk-1.5.0-54-linux-aarch64.deb")
+        == ("linux", "aarch64", "deb"),
+        "prerelease deb must be classified as linux/aarch64/deb",
+    )
+    check(
+        gen._classify_desktop("betterdesk-1.5.0-54-macos-x86_64.dmg")
+        == ("macos", "x86_64", "dmg"),
+        "prerelease dmg must be classified as macos/x86_64/dmg",
+    )
 
 
 def test_table_links_the_real_msi_not_the_template() -> None:
