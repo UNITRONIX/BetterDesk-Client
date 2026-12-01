@@ -18,8 +18,11 @@ cert.pfx
 *.bak
 *png
 !flutter/assets/icon.png
+!docs/assets/readme/*.png
+!screenshots/*.png
 *svg
 *jpg
+!docs/assets/readme/*.jpg
 sciter.dll
 **pdb
 src/bridge_generated.rs

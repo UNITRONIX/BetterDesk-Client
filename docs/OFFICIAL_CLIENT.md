@@ -34,11 +34,11 @@ Deploy string = `reverse(base64({host,relay,api,key}))` — ten sam format co st
 - `app_name` — `BetterDesk Client` / `BetterDesk Support Agent` (lub z `custom.txt`)
 - exe / proces — `betterdesk` (`betterdesk.exe` na Windows)
 - `client` / `client_product` / `device_type` — zawsze `betterdesk-desktop` (`BETTERDESK_CLIENT_PRODUCT`; legacy CDAP-safe)
-- `product_sku` — `betterdesk-desktop` (pełny) albo `betterdesk-support` (bake-in incoming-only)
-- `conn_mode` — `normal` albo `incoming-only` (effective mode; permanent Support
-  Agent wynika z `HARD_SETTINGS`, pełny klient może mieć podpisaną politykę z API)
-- `effective_conn_mode`, `policy_revision`, `policy_status` — stan zdalnej
-  polityki dla klientów z capability `connection-mode.remote-control`
+- `product_sku` — `betterdesk-desktop` (full) or `betterdesk-support` (bake-in incoming-only)
+- `conn_mode` — `normal` or `incoming-only` (effective mode; permanent Support
+  Agent comes from `HARD_SETTINGS`; full client may carry a signed API policy)
+- `effective_conn_mode`, `policy_revision`, `policy_status` — remote policy state
+  for clients with capability `connection-mode.remote-control`
 - opcjonalnie `enrollment_status`, `branding_revision`, `branding_source`
 - `license` — `AGPL-3.0-only`
 - `upstream_project` / `upstream_repo` — RustDesk + `https://github.com/rustdesk/rustdesk`
@@ -48,30 +48,30 @@ Helper HTTP: [`src/hbbs_http/betterdesk.rs`](../src/hbbs_http/betterdesk.rs) (`/
 
 ## Dualizm SKU (Full Client vs Support Agent)
 
-Generator w panelu buduje **dwa** warianty produktu z tego samego źródła. Pełny
-klient pozostaje konfigurowalny, natomiast Support ma profil serwera embedded
-wkompilowany podczas builda i nie używa `custom.txt`. Pełny klient może mieć osobno włączone odwracalne sterowanie
-effective mode przez API; nie zmienia ono SKU ani nie osłabia permanentnego
-Support Agent.
+The panel Generator builds **two** product variants from the same source. The
+full client stays configurable; Support embeds the server profile at build time
+and does not use `custom.txt`. The full client may separately enable reversible
+effective-mode control via API; that does not change SKU and does not weaken
+the permanent Support Agent.
 
-| SKU | Generator / bake-in | Tryb pulpitu | Serwery / klucz | Branding | Strategy / API config |
+| SKU | Generator / bake-in | Desktop mode | Servers / key | Branding | Strategy / API config |
 |-----|---------------------|--------------|-----------------|----------|------------------------|
-| **BetterDesk Client** (pełny) | `examples/betterdesk-custom.example.json` lub profil full | Normalny domyślnie; opcjonalnie zdalnie `incoming-only` | `default-settings` lub fleet `override-settings` | `GET /api/branding` | Heartbeat `strategy` + enrollment + sysinfo + podpisana komenda trybu |
-| **BetterDesk Support Agent** | `product_type: betterdesk-support` / embedded Support workflow | **Na stałe** `conn-type: incoming` | Wkompilowane w podpisanym payloadzie + `hide-server-settings` | Ten sam `/api/branding` | Branding + enrollment/status; **bez** wyjścia z incoming-only |
+| **BetterDesk Client** (full) | Official Desktop (default `remote-connection-mode=Y`) or `examples/betterdesk-custom.example.json` | Normal by default; remotely `incoming-only` (hybrid) | `default-settings` or fleet `override-settings` | `GET /api/branding` | Heartbeat `strategy` + enrollment + sysinfo + signed mode command |
+| **BetterDesk Support Agent** | `product_type: betterdesk-support` / embedded Support workflow | **Permanent** `conn-type: incoming` | Baked into the signed payload + `hide-server-settings` | Same `/api/branding` | Branding + enrollment/status; **no** exit from incoming-only |
 
-**Enforcement (panel / API — poza tym repo):**
+**Enforcement (panel / API — outside this repo):**
 
-- Przy register/heartbeat: jeśli `product_sku=betterdesk-support` (lub tagi `betterdesk-support,incoming-only`), oznacz urządzenie jako Support Agent.
-- Nie wysyłaj strategii usuwającej incoming-only ani zmieniającej serwery floty Support w sposób conflicting.
-- UI panelu może oferować przełączanie tylko dla urządzeń z capability
-  `connection-mode.remote-control`; device details pokazują `product_sku`,
-  `conn_mode`, `policy_revision`, enrollment i branding revision.
+- On register/heartbeat: if `product_sku=betterdesk-support` (or tags `betterdesk-support,incoming-only`), mark the device as Support Agent.
+- Do not send strategies that remove incoming-only or conflict with Support fleet servers.
+- Panel UI may offer mode switching only for devices with capability
+  `connection-mode.remote-control`; device details show `product_sku`,
+  `conn_mode`, `policy_revision`, enrollment, and branding revision.
 
-**Enforcement (klient):** `conn-type` permanentnego Support Agent pozostaje
-tylko w `HARD_SETTINGS`; komendy zmieniające effective mode są akceptowane
-wyłącznie w `betterdesk_envelope`, z podpisem serwera, targetem urządzenia,
-rewizją i czasem ważności. Heartbeat `strategy` nie może zmienić trybu ani
-ominąć zaufanej komendy.
+**Enforcement (client):** permanent Support Agent `conn-type` stays only in
+`HARD_SETTINGS`; effective-mode commands are accepted only inside a
+`betterdesk_envelope`, with server signature, device target, revision, and
+expiry. Heartbeat `strategy` must not change mode or bypass the trusted
+command.
 
 ## Client Branding (runtime, z API)
 
@@ -161,25 +161,32 @@ Z bake-in `api-server` (oba SKU):
 - Branding: `GET /api/branding` (~60 s) — panel **Main → Client Branding**
 - Enrollment: `POST /api/devices/register` z `device_type=betterdesk-desktop` (legacy) + `product_sku` / `conn_mode` / `tags` (managed → kolejka akceptacji; open → od razu)
 
-### CI: czyste klienty + szablony Generatora
+### CI: unified Full Client + Support Agent
 
-Jedyny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **tylko desktop**).
+Jedyny publiczny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **dwa warianty**: Full + generic Support).
 
 | Trigger | Zachowanie |
 |---------|------------|
-| Push na `master` (po aktualizacji) | Build + **development prerelease** `desktop/<ver>-dev.<run>+<sha>` z changelogiem |
-| Tag `desktop/*` | Build + prerelease pod tym tagiem |
+| Push na `master` / `main` | Build obu SKU + **stable** release `v<ver>` (+ companion `support-v<ver>` dla panelu) |
+| Push na `dev` | Build obu SKU + **development prerelease** `v<ver>-dev.<run>-<sha>` |
+| Tag `v*` (lub legacy `desktop/*`) | Build + release pod tym tagiem |
 | `workflow_dispatch` | Ręczny build / tag |
 
-Workflow `betterdesk-desktop-release.yml` buduje tylko pełny BetterDesk Client (`product_sku=betterdesk-desktop`, bez `custom.txt`, bez `conn-type: incoming`). Osobny `support-build.yml` jest wywoływany przez panel i buduje Support z konfiguracją embedded dla sześciu targetów; nie publikuje go jako stałego release z cudzym adresem serwera.
+Jeden GitHub Release zawiera:
+- pełny BetterDesk Client (`product_sku=betterdesk-desktop`, bez `custom.txt`)
+- generic Support Agent (`product_sku=betterdesk-support`, incoming-only, bez bake-in serwera)
+- opis z **dwoma tabelami** download (Full, potem Incoming-only)
 
-Zakres platform: **Windows / Linux / macOS** (x86_64 + aarch64). Brak jobów Android, iOS, AppImage, Flatpak, Sciter, DRM, web, F-Droid, nightly/tag upstream.
+Companion tag `support-v*` (te same assety Support + signed manifest) służy panelowi **BetterDesk Agents → Import latest release**. Osobny `betterdesk-support-generic-release.yml` jest deprecated. Embedded Support per klient nadal buduje `support-build.yml` (panel).
+
+Zakres platform: **Windows / Linux / macOS** (x86_64 + aarch64; macOS arm64 może być pominięty gdy brak runnera). Brak jobów Android, iOS, AppImage, Flatpak, Sciter, DRM, web, F-Droid, nightly/tag upstream.
 
 | Asset | Zawartość |
 |-------|-----------|
-| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Portable + instalatory Windows |
-| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Instalatory + portable Linux |
-| `betterdesk-*-macos-*.dmg` / `.tar.gz` | DMG + archiwum macOS |
+| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Full Client: portable + instalatory Windows |
+| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Full Client: instalatory + portable Linux |
+| `betterdesk-*-macos-*.dmg` / `.tar.gz` | Full Client: DMG + archiwum macOS |
+| `betterdesk-support-generic-{windows\|linux\|macos}-*` | Support Agent: ZIP/EXE/MSI / portable tar |
 | `generator-templates-*.tar.gz` + manifest | Czyste binaria pod konsolowy Generator |
 | `betterdesk-template-*.msi` | MSI template (cab2) |
 

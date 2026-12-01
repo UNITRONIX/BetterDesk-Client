@@ -209,6 +209,13 @@ def main() -> int:
         if not src.is_dir():
             print(f"skip missing {src}")
             continue
+        # Normalize may mkdir every platform slot even when a matrix leg was
+        # cancelled (macOS arm64). Treat an empty/invalid tree as missing.
+        try:
+            _validate_source(src, platform)
+        except ValueError as exc:
+            print(f"skip incomplete {src}: {exc}")
+            continue
         dest = out / f"{platform}-{arch}"
         entries.append(pack_one(src, dest, platform, arch))
         print(f"packed {platform}-{arch}")

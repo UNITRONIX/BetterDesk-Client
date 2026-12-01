@@ -1,11 +1,10 @@
-# BetterDesk Client (full / clean desktop) — build + GitHub Release.
+# BetterDesk unified public release — Full Client + generic Support Agent.
 #
-# Builds the official BetterDesk desktop client after each update on master
-# (and on desktop/* tags / manual dispatch). Publishes installers with a
-# RustDesk-style download table in the release notes.
+# Builds both product variants after each update on master/dev/main (and on
+# v* tags / manual dispatch). Publishes one GitHub Release with both download
+# tables, plus a companion support-v* release for panel "Import latest release".
 #
-# Incoming-only Support Agent packages are a separate workflow:
-#   betterdesk-support-generic-release.yml (tags support-v*).
+# Embedded (per-customer) Support builds remain in support-build.yml.
 #
 name: BetterDesk desktop release
 
@@ -13,7 +12,10 @@ on:
   push:
     branches:
       - master
+      - dev
+      - main
     tags:
+      - "v*"
       - "desktop/*"
     paths-ignore:
       - "docs/**"
@@ -24,29 +26,40 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. desktop/1.5.0 or desktop/dev-manual)"
+        description: "Release tag (e.g. v1.5.0 or v1.5.0-dev-manual)"
         required: true
-        default: "desktop/dev-manual"
+        default: "v1.5.0-dev-manual"
+      channel:
+        description: "Update channel: dev (prerelease) or stable"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - stable
 
 concurrency:
   group: betterdesk-desktop-release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  VERSION: "1.5.0"
-  # Clean full client only — never bake Support Agent custom.txt in CI.
   PRODUCT: betterdesk-desktop
   PRODUCT_SKU: betterdesk-desktop
 
 jobs:
   prepare:
     name: Prepare release metadata
+    if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
     runs-on: ubuntu-22.04
     outputs:
       tag_name: ${{ steps.meta.outputs.tag_name }}
+      support_tag: ${{ steps.meta.outputs.support_tag }}
       release_name: ${{ steps.meta.outputs.release_name }}
       is_dev: ${{ steps.meta.outputs.is_dev }}
+      channel: ${{ steps.meta.outputs.channel }}
       previous_tag: ${{ steps.meta.outputs.previous_tag }}
+      version: ${{ steps.meta.outputs.version }}
+      msi_revision: ${{ steps.meta.outputs.msi_revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -58,138 +71,274 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${VERSION}"
           SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
           RUN_N="${GITHUB_RUN_NUMBER}"
 
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG_NAME="${{ github.event.inputs.tag_name }}"
-            IS_DEV=true
+            CHANNEL="${{ github.event.inputs.channel }}"
+            if [ "${CHANNEL}" = "stable" ]; then IS_DEV=false; else IS_DEV=true; fi
           elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG_NAME="${GITHUB_REF_NAME}"
-            # Tagged desktop/* releases are still prereleases unless name omits "dev"
             if echo "${TAG_NAME}" | grep -Eqi 'dev|nightly|snapshot'; then
-              IS_DEV=true
+              IS_DEV=true; CHANNEL="dev"
             else
-              IS_DEV=false
+              IS_DEV=false; CHANNEL="stable"
             fi
+          elif [ "${GITHUB_REF_NAME}" = "main" ] || [ "${GITHUB_REF_NAME}" = "master" ]; then
+            # Stable: pushes to main/master promote a build to the stable channel.
+            # Default branch is master; main is kept for forks that renamed.
+            IS_DEV=false; CHANNEL="stable"
           else
-            # Push to master → development prerelease per update
-            TAG_NAME="desktop/${VERSION}-dev.${RUN_N}-${SHORT_SHA}"
-            IS_DEV=true
+            # Push to dev → development prerelease per update.
+            # No '/' in the tag: a slash splits the release asset URL into extra path
+            # segments, which the client's release-id validation rejects by design.
+            IS_DEV=true; CHANNEL="dev"
+          fi
+
+          VERSION="$(python3 scripts/prepare_release_version.py \
+            --channel "${CHANNEL}" \
+            --run-number "${RUN_N}")"
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            if [ "${CHANNEL}" = "stable" ]; then
+              TAG_NAME="v${VERSION}"
+            else
+              TAG_NAME="v${VERSION}-dev.${RUN_N}-${SHORT_SHA}"
+            fi
+          fi
+
+          # Panel Import latest release still keys off support-v*.
+          if [[ "${TAG_NAME}" == support-v* ]]; then
+            SUPPORT_TAG="${TAG_NAME}"
+          elif [[ "${TAG_NAME}" == v* ]]; then
+            SUPPORT_TAG="support-${TAG_NAME}"
+          else
+            SUPPORT_TAG="support-v${VERSION}"
           fi
 
           if [ "${IS_DEV}" = "true" ]; then
-            RELEASE_NAME="BetterDesk Client ${VERSION} (dev ${RUN_N})"
+            RELEASE_NAME="BetterDesk ${VERSION} (dev ${RUN_N})"
+            CHANNEL="dev"
+            MSI_REVISION=$((RUN_N % 65536))
           else
-            RELEASE_NAME="BetterDesk Client ${VERSION}"
+            RELEASE_NAME="BetterDesk ${VERSION}"
+            CHANNEL="stable"
+            MSI_REVISION=0
           fi
 
-          # Previous BetterDesk desktop tag for changelog (fallback: last 20 commits)
-          PREV="$(git describe --tags --abbrev=0 --match 'desktop/*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          PREV="$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          if [ -z "${PREV}" ]; then
+            PREV="$(git describe --tags --abbrev=0 --match 'desktop/*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          fi
+          if [ -z "${PREV}" ]; then
+            PREV="$(git describe --tags --abbrev=0 --match 'desktop-v*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          fi
           if [ -z "${PREV}" ]; then
             PREV="$(git rev-list --max-count=1 HEAD~20 2>/dev/null || echo "")"
           fi
 
           {
             echo "tag_name=${TAG_NAME}"
+            echo "support_tag=${SUPPORT_TAG}"
             echo "release_name=${RELEASE_NAME}"
             echo "is_dev=${IS_DEV}"
+            echo "channel=${CHANNEL}"
             echo "previous_tag=${PREV}"
+            echo "version=${VERSION}"
+            echo "msi_revision=${MSI_REVISION}"
           } >> "${GITHUB_OUTPUT}"
 
           echo "tag_name=${TAG_NAME}"
+          echo "support_tag=${SUPPORT_TAG}"
           echo "release_name=${RELEASE_NAME}"
           echo "is_dev=${IS_DEV}"
+          echo "channel=${CHANNEL}"
           echo "previous_tag=${PREV}"
+          echo "version=${VERSION}"
+          echo "msi_revision=${MSI_REVISION}"
 
-  build:
+  build-desktop:
+    name: Build full client
     needs: prepare
     uses: ./.github/workflows/flutter-build.yml
     with:
       upload-artifact: true
-      upload-tag: ${{ needs.prepare.outputs.tag_name }}
+      upload-tag: desktop-${{ needs.prepare.outputs.tag_name }}
+      version: ${{ needs.prepare.outputs.version }}
+      msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      generic-support: false
+    secrets: inherit
+
+  build-support:
+    name: Build generic Support Agent
+    needs: prepare
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      upload-artifact: true
+      upload-tag: support-${{ needs.prepare.outputs.tag_name }}
+      version: ${{ needs.prepare.outputs.version }}
+      msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      generic-support: true
     secrets: inherit
 
   package-clean-and-release:
     name: Package clean BetterDesk Client + release notes
-    needs: [prepare, build]
+    needs: [prepare, build-desktop, build-support]
+    # `always()` so one cancelled matrix leg (e.g. macOS arm64 with no runner)
+    # does not skip packaging. Completeness check below still refuses any other gap.
+    if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      MSI_REVISION: ${{ needs.prepare.outputs.msi_revision }}
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
+      # The macOS arm64 leg is cancelled before it is scheduled (no `macos-14`
+      # runner is assigned, consistently since 8 Nov). Allow that one gap for
+      # both Full and Support matrices; any other non-success still aborts.
+      - name: Check build matrix completeness
+        if: needs.build-desktop.result != 'success' || needs.build-support.result != 'success'
+        run: |
+          set -euo pipefail
+          JOBS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != null) | .name')"
+          echo "Non-successful jobs:"; echo "${JOBS}"
+          OTHER="$(printf '%s\n' "${JOBS}" | grep -v '^$' \
+            | grep -v 'aarch64-apple-darwin$' || true)"
+          if [ -n "${OTHER}" ]; then
+            echo "::error::Unified build matrix unfinished (desktop='${{ needs.build-desktop.result }}' support='${{ needs.build-support.result }}'); refusing to package. Also failed: ${OTHER}"
+            exit 1
+          fi
+          echo "::warning::Publishing without macOS arm64: no runner was assigned for that leg."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare source version
+        run: |
+          python3 scripts/prepare_release_version.py \
+            --version "${VERSION}" \
+            --build-number "${GITHUB_RUN_NUMBER}" \
+            --apply
+
       - name: Validate release metadata
         run: python3 scripts/validate_release_metadata.py --version "${VERSION}"
 
-      - name: Download Windows unsigned
+      - name: Download Full Client Windows unsigned
         uses: actions/download-artifact@v4
         with:
-          pattern: rustdesk-unsigned-windows-*
+          pattern: desktop-rustdesk-unsigned-windows-*
           path: dist-raw
           merge-multiple: false
 
-      - name: Download MSI templates
+      - name: Download Full Client MSI templates
         uses: actions/download-artifact@v4
         with:
-          pattern: rustdesk-unsigned-msi-template-*
+          pattern: desktop-rustdesk-unsigned-msi-template-*
           path: dist-raw/msi-template-arts
           merge-multiple: true
 
-      - name: Download macOS unsigned
+      - name: Download Full Client macOS unsigned
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-unsigned-macos-*
+          pattern: desktop-betterdesk-unsigned-macos-*
           path: dist-raw
           merge-multiple: false
 
-      - name: Download Linux debs
+      - name: Download Full Client Linux debs
         uses: actions/download-artifact@v4
         with:
-          pattern: "betterdesk-${{ env.VERSION }}-*.deb"
+          pattern: "desktop-betterdesk-${{ env.VERSION }}-*.deb"
           path: dist-raw/linux-debs
           merge-multiple: true
 
-      - name: Download Linux rpms
+      - name: Download Full Client Linux rpms
         uses: actions/download-artifact@v4
         with:
-          pattern: "betterdesk-${{ env.VERSION }}-*-rpms"
+          pattern: "desktop-betterdesk-${{ env.VERSION }}-*-rpms"
           path: dist-raw/linux-rpms
           merge-multiple: true
 
-      - name: Download Windows installers
+      - name: Download Full Client Windows installers
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-windows-installers-*
+          pattern: desktop-betterdesk-windows-installers-*
           path: dist-raw/windows-installers
           merge-multiple: true
 
-      - name: Normalize BetterDesk layout (full client only)
+      - name: Download Support Windows unsigned
+        uses: actions/download-artifact@v4
+        with:
+          name: support-rustdesk-unsigned-windows-x86_64
+          path: raw/windows-x86_64
+
+      - name: Download Support Windows ARM64
+        uses: actions/download-artifact@v4
+        with:
+          name: support-rustdesk-unsigned-windows-aarch64
+          path: raw/windows-aarch64
+
+      - name: Download Support macOS Intel
+        uses: actions/download-artifact@v4
+        with:
+          name: support-betterdesk-unsigned-macos-x86_64
+          path: raw/macos-x86_64
+
+      - name: Download Support macOS ARM64
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: support-betterdesk-unsigned-macos-aarch64
+          path: raw/macos-aarch64
+
+      - name: Download Support Linux x64
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-x86_64.deb
+          path: raw/linux-x86_64
+          merge-multiple: true
+
+      - name: Download Support Linux ARM64
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-aarch64.deb
+          path: raw/linux-aarch64
+          merge-multiple: true
+
+      - name: Download Support Windows installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-windows-installers-*
+          path: raw/windows-installers
+          merge-multiple: true
+
+      - name: Normalize BetterDesk layout (full client)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist/{windows-x86_64,windows-aarch64,linux-x86_64,linux-aarch64,macos-x86_64,macos-aarch64,msi-template,clean}
 
-          # Windows folders from CI still named rustdesk-unsigned-windows-*
           for arch in x86_64 aarch64; do
-            src=$(find dist-raw -maxdepth 2 -type d -name "rustdesk-unsigned-windows-${arch}" | head -n1 || true)
+            src=$(find dist-raw -maxdepth 2 -type d -name "desktop-rustdesk-unsigned-windows-${arch}" | head -n1 || true)
+            if [ -z "${src}" ]; then
+              src=$(find dist-raw -maxdepth 2 -type d -name "rustdesk-unsigned-windows-${arch}" | head -n1 || true)
+            fi
             if [ -n "${src}" ]; then
               cp -a "${src}/." "dist/windows-${arch}/"
-              # Prefer betterdesk.exe; fall back to rename rustdesk.exe
               if [ -f "dist/windows-${arch}/rustdesk.exe" ] && [ ! -f "dist/windows-${arch}/betterdesk.exe" ]; then
                 mv "dist/windows-${arch}/rustdesk.exe" "dist/windows-${arch}/betterdesk.exe"
               fi
-              # Never ship Support Agent bake-in from CI
               rm -f "dist/windows-${arch}/custom.txt"
               tar -C "dist/windows-${arch}" -czf "dist/clean/betterdesk-${VERSION}-windows-${arch}.tar.gz" .
             fi
           done
 
-          # Portable EXE + MSI installers (standard full client, not incoming-only)
           if [ -d dist-raw/windows-installers ]; then
             find dist-raw/windows-installers -type f \( -name 'betterdesk-*.exe' -o -name 'betterdesk-*.msi' \) \
               -exec cp {} dist/clean/ \;
@@ -205,7 +354,10 @@ jobs:
           fi
 
           for arch in x86_64 aarch64; do
-            src=$(find dist-raw -maxdepth 2 -type d -name "betterdesk-unsigned-macos-${arch}" | head -n1 || true)
+            src=$(find dist-raw -maxdepth 2 -type d -name "desktop-betterdesk-unsigned-macos-${arch}" | head -n1 || true)
+            if [ -z "${src}" ]; then
+              src=$(find dist-raw -maxdepth 2 -type d -name "betterdesk-unsigned-macos-${arch}" | head -n1 || true)
+            fi
             if [ -n "${src}" ]; then
               cp -a "${src}/." "dist/macos-${arch}/"
               app_archive=$(find "dist/macos-${arch}" -maxdepth 1 -name '*-app.tar.gz' | head -n1 || true)
@@ -213,7 +365,6 @@ jobs:
                 tar -xzf "${app_archive}" -C "dist/macos-${arch}"
               fi
               find "dist/macos-${arch}" -name custom.txt -delete || true
-              # Prefer a named DMG in clean/ when present
               dmg=$(find "dist/macos-${arch}" -maxdepth 1 -name '*.dmg' | head -n1 || true)
               if [ -n "${dmg}" ]; then
                 cp "${dmg}" "dist/clean/betterdesk-${VERSION}-macos-${arch}.dmg"
@@ -244,7 +395,6 @@ jobs:
                 echo "placeholder" > "dist/linux-${arch}/README.txt"
               fi
             fi
-            # Fedora / openSUSE RPMs when present
             if [ -d dist-raw/linux-rpms ]; then
               rpm=$(find dist-raw/linux-rpms -name "*${arch}*.rpm" ! -name '*-suse.rpm' 2>/dev/null | head -n1 || true)
               suse=$(find dist-raw/linux-rpms -name "*${arch}*-suse.rpm" 2>/dev/null | head -n1 || true)
@@ -253,12 +403,12 @@ jobs:
             fi
           done
 
-          # Guard: never publish Support Agent bake-ins from CI
-          if find dist/clean dist/msi-template dist/generator-templates* \
+          # Full client tree must stay free of Support bake-in / Support-named packages.
+          if find dist/clean dist/msi-template \
               \( -iname '*betterdesk-support*' -o -iname '*incoming-only*' -o -name 'custom.txt' \) \
               2>/dev/null | grep -q .; then
-            echo "Refusing to publish Support Agent / bake-in artifacts from CI:" >&2
-            find dist/clean dist/msi-template dist/generator-templates* \
+            echo "Refusing to publish Support Agent / bake-in artifacts in Full Client tree:" >&2
+            find dist/clean dist/msi-template \
               \( -iname '*betterdesk-support*' -o -iname '*incoming-only*' -o -name 'custom.txt' \) \
               2>/dev/null >&2 || true
             exit 1
@@ -267,18 +417,58 @@ jobs:
           ls -laR dist > dist-layout.txt
           head -n 200 dist-layout.txt
 
+      - name: Verify required Windows installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            installer="dist/clean/betterdesk-${VERSION}-${arch}.msi"
+            if [ ! -f "${installer}" ]; then
+              echo "::error::Missing required Windows MSI: ${installer}"
+              exit 1
+            fi
+          done
+
+      - name: Package Support Agent generics
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED }}
+        run: |
+          set -euo pipefail
+          # download-artifact may nest the unsigned tree one level deeper
+          for arch in x86_64 aarch64; do
+            if [ -d "raw/windows-${arch}/rustdesk" ] && [ ! -f "raw/windows-${arch}/betterdesk.exe" ] && [ ! -f "raw/windows-${arch}/rustdesk.exe" ]; then
+              shopt -s dotglob
+              mv "raw/windows-${arch}/rustdesk"/* "raw/windows-${arch}/"
+              rmdir "raw/windows-${arch}/rustdesk" 2>/dev/null || true
+              shopt -u dotglob
+            fi
+          done
+          chmod +x scripts/package_support_generic.sh
+          SOURCE_COMMIT="${SOURCE_COMMIT}" bash scripts/package_support_generic.sh
+          if [ -z "${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED:-}" ]; then
+            echo "::error::BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED is not configured; refusing unsigned Support manifest"
+            exit 1
+          fi
+          python3 -m pip install --disable-pip-version-check PyNaCl
+          BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED="${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED}" \
+            python3 scripts/sign_release_manifest.py out/manifest.json out/manifest.sig
+
       - name: Pack generator templates (clean binaries only)
         shell: bash
         run: |
+          python3 scripts/test_release_download_table.py
           python3 scripts/test_generator_contract.py
-          # Templates are clean trees for the console Generator — not a Support build.
-          # Support Agent custom.txt is applied by the panel, never in this workflow.
+          # macOS arm64 is optional (no runner); pack with --allow-missing so the
+          # Generator archive can ship without that leg.
           python3 scripts/pack_generator_templates.py \
             --dist-root dist \
             --out dist/generator-templates \
             --version "${VERSION}" \
-            --archive
-          python3 scripts/validate_generator_templates.py --root dist/generator-templates
+            --archive \
+            --allow-missing
+          python3 scripts/validate_generator_templates.py --root dist/generator-templates --allow-missing
           cp dist/generator-templates-*.tar.gz dist/clean/
           cp dist/generator-templates-*.tar.gz.sha256 dist/clean/
           cp dist/generator-templates/manifest.json dist/clean/betterdesk-${VERSION}-generator-manifest.json
@@ -305,7 +495,8 @@ jobs:
               "version": version,
               "note": (
                   "Official BetterDesk Client (full). No custom.txt / no Support Agent bake-in. "
-                  "Configure Settings → Network. Incoming-only Support Agents are separate support-v* releases."
+                  "Generic Support Agents ship in the same release under betterdesk-support-generic-* "
+                  "and as a companion support-v* tag for panel import."
               ),
               "assets": assets,
           }
@@ -313,12 +504,68 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
+      - name: Build update feed (appcast)
+        shell: bash
+        env:
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          RELEASE_ID: ${{ needs.prepare.outputs.tag_name }}
+          BETTERDESK_CLIENT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_CLIENT_RELEASE_SIGNING_SEED }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BETTERDESK_CLIENT_RELEASE_SIGNING_SEED:-}" ]; then
+            echo "::error::BETTERDESK_CLIENT_RELEASE_SIGNING_SEED is not configured; refusing to publish an unsigned update feed"
+            exit 1
+          fi
+          python3 scripts/build_update_feed.py \
+            --artifacts-dir dist/clean \
+            --channel "${CHANNEL}" \
+            --version "${VERSION}" \
+            --release-id "${RELEASE_ID}" \
+            --release-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download" \
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --require-installable \
+            --out-dir dist/feed
+          ls -la dist/feed
+          cat "dist/feed/${CHANNEL}.json"
+
+      - name: Publish feed to update-feed branch
+        shell: bash
+        env:
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          RELEASE_ID: ${{ needs.prepare.outputs.tag_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          git config --global user.name "betterdesk-ci"
+          git config --global user.email "ci@unitronix.invalid"
+          if git clone --depth 1 --branch update-feed \
+              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${workdir}"; then
+            :
+          else
+            mkdir -p "${workdir}"
+            git -C "${workdir}" init
+            git -C "${workdir}" checkout -b update-feed
+            git -C "${workdir}" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          mkdir -p "${workdir}/appcast"
+          cp "dist/feed/${CHANNEL}.json" "dist/feed/${CHANNEL}.json.sig" "${workdir}/appcast/"
+          cd "${workdir}"
+          git add appcast
+          if git diff --cached --quiet; then
+            echo "Feed unchanged"
+            exit 0
+          fi
+          git commit -m "chore(appcast): ${CHANNEL} ${RELEASE_ID}"
+          git push origin update-feed
+
       - name: Build release notes
         id: notes
         shell: bash
         env:
           PREV: ${{ needs.prepare.outputs.previous_tag }}
           TAG_NAME: ${{ needs.prepare.outputs.tag_name }}
+          SUPPORT_TAG: ${{ needs.prepare.outputs.support_tag }}
           RELEASE_NAME: ${{ needs.prepare.outputs.release_name }}
           IS_DEV: ${{ needs.prepare.outputs.is_dev }}
         run: |
@@ -341,16 +588,18 @@ jobs:
             echo
             echo "### Notes"
             echo
-            echo "- Windows: portable **EXE** and installed **MSI** for x86_64 and ARM64."
-            echo "- Configure servers in Settings → Network, or import a deploy string from the BetterDesk panel."
+            echo "- This release includes **Full Client** and **Incoming-only Support Agent** packages."
+            echo "- Windows Full Client: portable **EXE** and installed **MSI** for x86_64 and ARM64."
+            echo "- Support Agent: portable **ZIP** / **EXE** / **MSI** when produced; configure server URL on first run."
+            echo "- Panel import uses companion tag \`${SUPPORT_TAG}\` (Support assets + signed manifest)."
             echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             if [ "${IS_DEV}" = "true" ]; then
-              echo "- This is a **development prerelease** published after an update on \`master\`."
+              echo "- This is a **development prerelease** on the \`dev\` channel (update feed: \`appcast/dev.json\`)."
+            else
+              echo "- This is a **stable release** on the \`main\`/\`master\` channel (update feed: \`appcast/stable.json\`)."
             fi
           } > changelog-extra.md
 
-          # Include MSI templates + generator archives next to clean/ so the table
-          # and "Other assets" section can link them from one scan directory.
           mkdir -p dist/notes-assets
           cp -a dist/clean/. dist/notes-assets/
           if [ -d dist/msi-template ]; then
@@ -360,8 +609,9 @@ jobs:
           cp -f dist/generator-templates-*.tar.gz.sha256 dist/notes-assets/ 2>/dev/null || true
 
           python3 scripts/generate_release_download_table.py \
-            --product desktop \
+            --product both \
             --asset-dir dist/notes-assets \
+            --support-dir out \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${TAG_NAME}" \
             --release-name "${RELEASE_NAME}" \
@@ -370,9 +620,50 @@ jobs:
             -o release-notes.md
 
           echo "Wrote release-notes.md"
-          head -n 60 release-notes.md
+          head -n 80 release-notes.md
 
-      - name: Publish GitHub Release
+      - name: Verify release notes only link staged assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          notes = Path("release-notes.md").read_text(encoding="utf-8")
+          staged = set()
+          for pattern in ("dist/clean/*", "dist/msi-template/*", "dist/feed/*", "out/*"):
+              staged.update(p.name for p in Path(".").glob(pattern) if p.is_file())
+          staged.update(p.name for p in Path(".").glob("dist/generator-templates-*.tar.gz*") if p.is_file())
+
+          links = re.findall(r"\[[^\]]+\]\((https://github\.com/[^)\s]+)\)", notes)
+          bad = []
+          template_links = []
+          for url in links:
+              if "/releases/download/" not in url:
+                  continue
+              name = url.rstrip("/").rsplit("/", 1)[-1]
+              if name.startswith("betterdesk-template"):
+                  template_links.append(name)
+              if name not in staged:
+                  bad.append(name)
+
+          failed = False
+          if template_links:
+              print("error: release notes link a Generator template as an installer: "
+                    + ", ".join(sorted(set(template_links))), file=sys.stderr)
+              failed = True
+          if bad:
+              print("error: release notes link assets that will not be attached: "
+                    + ", ".join(sorted(set(bad))), file=sys.stderr)
+              print("staged:", ", ".join(sorted(staged)), file=sys.stderr)
+              failed = True
+          if failed:
+              sys.exit(1)
+          print(f"release notes: {len(links)} link(s) checked against {len(staged)} staged asset(s)")
+          PY
+
+      - name: Publish unified GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
@@ -385,5 +676,73 @@ jobs:
             dist/msi-template/*
             dist/generator-templates-*.tar.gz
             dist/generator-templates-*.tar.gz.sha256
+            dist/feed/*
+            out/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish companion support-v* release for panel import
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SUPPORT_TAG: ${{ needs.prepare.outputs.support_tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IS_DEV: ${{ needs.prepare.outputs.is_dev }}
+        run: |
+          set -euo pipefail
+          title="BetterDesk Support Agent ${SUPPORT_TAG}"
+          {
+            echo "### Notes"
+            echo
+            echo "- Companion release for panel **BetterDesk Agents → Import latest release**."
+            echo "- Same Support Agent binaries as unified tag \`${{ needs.prepare.outputs.tag_name }}\`."
+            echo "- Server URL is entered on first run (QR pairing) — nothing is baked into these artifacts."
+            echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > support-companion-extra.md
+
+          python3 scripts/generate_release_download_table.py \
+            --product support \
+            --asset-dir out \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${SUPPORT_TAG}" \
+            --release-name "${title}" \
+            --commit "${GITHUB_SHA}" \
+            --extra-md-file support-companion-extra.md \
+            -o support-companion-notes.md
+
+          PRERELEASE_ARGS=()
+          if [ "${IS_DEV}" = "true" ]; then
+            PRERELEASE_ARGS+=(--prerelease)
+          fi
+
+          if gh release view "${SUPPORT_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${SUPPORT_TAG}" out/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+            gh release edit "${SUPPORT_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${title}" \
+              --notes-file support-companion-notes.md \
+              "${PRERELEASE_ARGS[@]}"
+          else
+            gh release create "${SUPPORT_TAG}" out/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${title}" \
+              --notes-file support-companion-notes.md \
+              "${PRERELEASE_ARGS[@]}"
+          fi
+
+      - name: Persist next stable source version
+        if: needs.prepare.outputs.is_dev != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "betterdesk-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add Cargo.toml flutter/pubspec.yaml
+          if git diff --cached --quiet; then
+            echo "Source version already persisted"
+            exit 0
+          fi
+          BRANCH="${GITHUB_REF_NAME}"
+          git commit -m "chore: bump BetterDesk version to ${VERSION} [skip ci]"
+          git push origin "HEAD:${BRANCH}"

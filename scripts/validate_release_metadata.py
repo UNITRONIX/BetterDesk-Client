@@ -26,6 +26,12 @@ def main() -> int:
         "Cargo.toml": cargo_version.group(1),
         "flutter/pubspec.yaml": flutter_version.group(1),
     }
+    portable_path = root / "libs" / "portable" / "Cargo.toml"
+    if portable_path.is_file():
+        portable = portable_path.read_text(encoding="utf-8")
+        portable_version = re.search(r'^version\s*=\s*"([^"]+)"', portable, re.MULTILINE)
+        if portable_version:
+            actual["libs/portable/Cargo.toml"] = portable_version.group(1)
     mismatches = [f"{name}={value}" for name, value in actual.items() if value != expected]
     if mismatches:
         raise SystemExit(f"Release version mismatch: expected {expected}; " + ", ".join(mismatches))

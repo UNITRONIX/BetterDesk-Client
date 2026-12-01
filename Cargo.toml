@@ -6,7 +6,7 @@ edition = "2021"
 build= "build.rs"
 description = "BetterDesk Remote Desktop"
 default-run = "rustdesk"
-rust-version = "1.75"
+rust-version = "1.85"
 
 [lib]
 name = "librustdesk"
@@ -107,6 +107,10 @@ system_shutdown = "4.0"
 qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# OS credential store for secrets (device/access tokens). Backend is per platform:
+# Credential Manager / Keychain / Secret Service. Secret Service may be absent at runtime
+# (headless Linux), so `secure_store` falls back to an encrypted file rather than failing.
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 winapi = { version = "0.3", features = [
     "winuser",
     "wincrypt",
@@ -151,6 +155,7 @@ shared_memory = "0.12"
 tauri-winrt-notification = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
 objc = "0.2"
 cocoa = "0.24"
 dispatch = "0.2"
@@ -181,6 +186,9 @@ bytemuck = "1.23"
 ttf-parser = "0.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# linux-native uses the kernel keyutils store, not D-Bus: `secret-service` v4 pulls zbus 4
+# while `keepawake` pins zbus 3, and Cargo cannot resolve both zvariant_utils lines.
+keyring = { version = "3", default-features = false, features = ["linux-native"] }
 libxdo-sys = "0.11"
 psimple = { package = "libpulse-simple-binding", version = "2.27" }
 pulse = { package = "libpulse-binding", version = "2.27" }

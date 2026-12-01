@@ -18,6 +18,7 @@ enum WindowType {
   ViewCamera,
   PortForward,
   Terminal,
+  SupportPairing,
   Unknown
 }
 
@@ -36,6 +37,8 @@ extension Index on int {
         return WindowType.PortForward;
       case 5:
         return WindowType.Terminal;
+      case 6:
+        return WindowType.SupportPairing;
       default:
         return WindowType.Unknown;
     }
@@ -65,6 +68,7 @@ class RustDeskMultiWindowManager {
   final List<int> _viewCameraWindows = List.empty(growable: true);
   final List<int> _portForwardWindows = List.empty(growable: true);
   final List<int> _terminalWindows = List.empty(growable: true);
+  final List<int> _supportPairingWindows = List.empty(growable: true);
 
   moveTabToNewWindow(int windowId, String peerId, String sessionId,
       WindowType windowType) async {
@@ -415,6 +419,8 @@ class RustDeskMultiWindowManager {
         return _portForwardWindows;
       case WindowType.Terminal:
         return _terminalWindows;
+      case WindowType.SupportPairing:
+        return _supportPairingWindows;
       case WindowType.Unknown:
         break;
     }
@@ -439,9 +445,44 @@ class RustDeskMultiWindowManager {
         break;
       case WindowType.Terminal:
         _terminalWindows.clear();
+        break;
+      case WindowType.SupportPairing:
+        _supportPairingWindows.clear();
+        break;
       case WindowType.Unknown:
         break;
     }
+  }
+
+  /// Open (or focus) the Support Agent first-run pairing window.
+  Future<void> openSupportPairingWindow() async {
+    for (final windowId in _supportPairingWindows) {
+      try {
+        final wc = WindowController.fromWindowId(windowId);
+        await wc.show();
+        return;
+      } catch (e) {
+        debugPrint('support pairing window $windowId gone: $e');
+      }
+    }
+    _supportPairingWindows.clear();
+    final params = jsonEncode({'type': WindowType.SupportPairing.index});
+    final windowController = await DesktopMultiWindow.createWindow(params);
+    if (isWindows) {
+      windowController.setInitBackgroundColor(Colors.transparent);
+    }
+    final windowId = windowController.windowId;
+    windowController
+      ..setFrame(const Offset(0, 0) & const Size(480, 420))
+      ..center()
+      ..setTitle(translate('Connect with a code'));
+    if (isMacOS) {
+      Future.microtask(() => windowController.show());
+    } else {
+      windowController.show();
+    }
+    registerActiveWindow(windowId);
+    _supportPairingWindows.add(windowId);
   }
 
   void setMethodHandler(

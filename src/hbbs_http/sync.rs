@@ -17,12 +17,25 @@ use hbb_common::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-const TIME_HEARTBEAT: Duration = Duration::from_secs(15);
-const TIME_TELEMETRY: Duration = Duration::from_secs(60);
-const TELEMETRY_JITTER_SECS: u64 = 30;
+const TIME_HEARTBEAT_NORMAL: Duration = Duration::from_secs(5);
+const TIME_HEARTBEAT_INCOMING_ONLY: Duration = Duration::from_secs(15);
 const UPLOAD_SYSINFO_TIMEOUT: Duration = Duration::from_secs(120);
 const TIME_CONN: Duration = Duration::from_secs(3);
 
+fn heartbeat_interval() -> Duration {
+    if config::is_incoming_only() {
+        TIME_HEARTBEAT_INCOMING_ONLY
+    } else {
+        TIME_HEARTBEAT_NORMAL
+    }
+}
+
+#[cfg(test)]
+const TIME_TELEMETRY: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const TELEMETRY_JITTER_SECS: u64 = 30;
+
+#[cfg(test)]
 fn telemetry_interval(device_id: &str) -> Duration {
     let jitter = device_id.bytes().fold(0_u64, |value, byte| {
         value.wrapping_mul(31).wrapping_add(byte as u64)
@@ -50,7 +63,47 @@ pub fn signal_receiver() -> broadcast::Receiver<Vec<i32>> {
 fn start_hbbs_sync() -> broadcast::Sender<Vec<i32>> {
     let (tx, _rx) = broadcast::channel::<Vec<i32>>(16);
     std::thread::spawn(move || start_hbbs_sync_async());
+    start_initial_client_bootstrap();
     return tx;
+}
+
+/// Run branding + enrollment once, immediately, instead of waiting for the first
+/// `TIME_CONN` tick. Branding is what the home page and Settings → Branding render, so
+/// waiting up to a full interval looked like "the client never fetched branding".
+///
+/// Best effort and fully detached: a slow or unreachable server must not delay service
+/// start or the first heartbeat.
+#[cfg(not(any(target_os = "ios")))]
+fn start_initial_client_bootstrap() {
+    std::thread::spawn(|| {
+        // Move any legacy secrets out of the config file before anything reads them.
+        crate::secure_store::migrate_secrets_from_config();
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                log::warn!("Initial BetterDesk bootstrap skipped: {err}");
+                return;
+            }
+        };
+        runtime.block_on(async {
+            let resolved = crate::hbbs_http::api_base::resolve(false).await;
+            if resolved.base.is_empty() {
+                log::debug!("Initial BetterDesk bootstrap: no API base configured");
+                return;
+            }
+            log::debug!(
+                "Initial BetterDesk bootstrap via {} ({})",
+                resolved.base,
+                resolved.source.as_str()
+            );
+            crate::hbbs_http::betterdesk::preflight_telemetry_key().await;
+            crate::hbbs_http::betterdesk::sync_client_branding().await;
+            crate::hbbs_http::betterdesk::sync_device_enrollment().await;
+        });
+    });
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -101,7 +154,6 @@ async fn start_hbbs_sync_async() {
         TIME_CONN,
     ));
     let mut last_sent: Option<Instant> = None;
-    let mut last_telemetry_sent: Option<Instant> = None;
     let mut info_uploaded = InfoUploaded::default();
     let mut sysinfo_ver = "".to_owned();
     let mut telemetry_results: Vec<Value> = Vec::new();
@@ -116,6 +168,11 @@ async fn start_hbbs_sync_async() {
                     crate::hbbs_http::betterdesk::sync_device_enrollment().await;
                     continue;
                 }
+                // Device enrollment and branding are BetterDesk control-plane traffic,
+                // independent of the session service toggle. Keep reporting the device
+                // even when remote sessions are stopped.
+                crate::hbbs_http::betterdesk::sync_client_branding().await;
+                crate::hbbs_http::betterdesk::sync_device_enrollment().await;
                 if config::option2bool("stop-service", &Config::get_option("stop-service")) {
                     continue;
                 }
@@ -217,9 +274,17 @@ async fn start_hbbs_sync_async() {
                                 }
                             };
                             if samever {
-                                info_uploaded = InfoUploaded::uploaded(url.clone(), id.clone(), sys_username);
+                                info_uploaded = InfoUploaded::uploaded(
+                                    url.clone(),
+                                    id.clone(),
+                                    sys_username.clone(),
+                                );
                                 log::info!("sysinfo not changed, skip upload");
-                                continue;
+                                // Still fall through to heartbeat when telemetry
+                                // command results are waiting to be delivered.
+                                if telemetry_results.is_empty() {
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -246,11 +311,16 @@ async fn start_hbbs_sync_async() {
                 }
                 if conns.is_empty()
                     && telemetry_results.is_empty()
-                    && last_sent.map(|x| x.elapsed() < TIME_HEARTBEAT).unwrap_or(false)
+                    && last_sent
+                        .map(|x| x.elapsed() < heartbeat_interval())
+                        .unwrap_or(false)
                 {
                     continue;
                 }
                 last_sent = Some(Instant::now());
+                if crate::hbbs_http::api_base::cached_base().is_none() {
+                    let _ = crate::hbbs_http::api_base::resolve(false).await;
+                }
                 let mut v = Value::default();
                 v["id"] = json!(id);
                 v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
@@ -261,63 +331,37 @@ async fn start_hbbs_sync_async() {
                 let modified_at = LocalConfig::get_option("strategy_timestamp").parse::<i64>().unwrap_or(0);
                 v["modified_at"] = json!(modified_at);
                 crate::hbbs_http::betterdesk::merge_device_identity(&mut v);
-                let telemetry_due = !telemetry_results.is_empty()
-                    || last_telemetry_sent
-                        .map(|sent| sent.elapsed() >= telemetry_interval(&id))
-                        .unwrap_or(true);
-                let secure_command_poll = config::is_remote_connection_mode_controlled();
-                if telemetry_due {
-                    v["telemetry_schema"] = json!(1);
-                    let mut telemetry_payload = telemetry::heartbeat();
+                // Every heartbeat carries non-sensitive Pro-style stats + identity claims.
+                // Badge/trust on the server requires a sealed envelope (RustDesk Pro cannot forge it).
+                v["telemetry_schema"] = json!(1);
+                let mut telemetry_payload = telemetry::heartbeat();
+                // Keep a copy until POST succeeds so a failed send can retry.
+                if !telemetry_results.is_empty() {
+                    telemetry_payload["results"] = Value::Array(telemetry_results.clone());
+                }
+                v["telemetry"] = telemetry_payload;
+                let request = seal_heartbeat_with_retry(&v, &id).await;
+                let sealed = request.get("betterdesk_envelope").is_some();
+                LocalConfig::set_option(
+                    "betterdesk-telemetry-seal-status".to_owned(),
+                    if sealed {
+                        "sealed".to_owned()
+                    } else {
+                        "plaintext".to_owned()
+                    },
+                );
+                // Plain HTTP / missing seal: still send identity+stats (claimed). Never strip to
+                // id/uuid — secrets stay out of this payload; server will not promote badge.
+                match crate::post_request(url.clone(), request.to_string(), "").await {
+                    Ok(s) => {
                     if !telemetry_results.is_empty() {
-                        telemetry_payload["results"] =
-                            Value::Array(std::mem::take(&mut telemetry_results));
+                        let delivered_ids: Vec<i64> = telemetry_results
+                            .iter()
+                            .filter_map(|row| row.get("id").and_then(Value::as_i64))
+                            .collect();
+                        telemetry::mark_commands_delivered(&delivered_ids);
+                        telemetry_results.clear();
                     }
-                    v["telemetry"] = telemetry_payload;
-                    last_telemetry_sent = Some(Instant::now());
-                }
-                let mut request = v.clone();
-                let telemetry_base = url.trim_end_matches("/api/heartbeat");
-                let use_secure_request = telemetry_due || secure_command_poll;
-                if use_secure_request {
-                    match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
-                        Ok((key_id, public_key)) => {
-                            match telemetry::seal_payload(&v, &key_id, &public_key, &id) {
-                                Ok(envelope) => {
-                                    request = json!({
-                                        "id": id,
-                                        "uuid": v["uuid"],
-                                        "betterdesk_envelope": envelope,
-                                    });
-                                }
-                                Err(err) => {
-                                    log::warn!("BetterDesk telemetry payload was not sealed: {err}");
-                                    if telemetry_base.starts_with("https://") {
-                                        request = v.clone();
-                                    }
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            log::debug!("BetterDesk telemetry key unavailable: {err}");
-                            if telemetry_base.starts_with("https://") {
-                                request = v.clone();
-                            }
-                        }
-                    }
-                }
-                if !telemetry_base.starts_with("https://") && request.get("betterdesk_envelope").is_none() {
-                    if telemetry_due {
-                        log::debug!(
-                            "BetterDesk telemetry omitted because the configured API is plain HTTP"
-                        );
-                    }
-                    request = json!({
-                        "id": id,
-                        "uuid": v["uuid"],
-                    });
-                }
-                if let Ok(s) = crate::post_request(url.clone(), request.to_string(), "").await {
                     if let Ok(mut rsp) = serde_json::from_str::<HashMap::<String, Value>>(&s) {
                         let mut secure_response = false;
                         if let Some(envelope) = rsp.remove("betterdesk_envelope") {
@@ -355,7 +399,10 @@ async fn start_hbbs_sync_async() {
                             }
                         }
                         if let Some(command) = rsp.remove("connection_mode_command") {
-                            if secure_response && telemetry_base.starts_with("https://") {
+                            // Trust the sealed betterdesk_envelope (NaCl + bake-in key),
+                            // not the transport URL. HTTP and HTTPS both deliver commands
+                            // this way; plaintext responses never carry the command.
+                            if secure_response {
                                 let result =
                                     telemetry::process_connection_mode_command(&command);
                                 let status = result
@@ -371,22 +418,89 @@ async fn start_hbbs_sync_async() {
                                             .unwrap_or(""),
                                         status
                                     );
+                                } else {
+                                    log::warn!(
+                                        "connection mode command rejected: {}",
+                                        result
+                                            .get("code")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or(status)
+                                    );
                                 }
                             } else {
                                 log::warn!(
-                                    "Ignoring connection mode command without HTTPS-protected envelope"
+                                    "Ignoring connection mode command outside sealed betterdesk_envelope"
                                 );
                             }
                         }
                         if let Some(commands) = rsp.remove("telemetry_commands") {
                             if let Ok(commands) = serde_json::from_value::<Vec<Value>>(commands) {
-                                telemetry_results = telemetry::process_commands(&commands);
+                                telemetry_results
+                                    .extend(telemetry::process_commands(&commands));
                             }
                         }
+                    }
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            "BetterDesk heartbeat POST failed (telemetry results retained): {err}"
+                        );
                     }
                 }
                 crate::hbbs_http::betterdesk::sync_client_branding().await;
                 crate::hbbs_http::betterdesk::sync_device_enrollment().await;
+            }
+        }
+    }
+}
+
+async fn seal_heartbeat_with_retry(payload: &Value, device_id: &str) -> Value {
+    let try_seal = |key_id: &str, public_key: &str| -> Result<Value, String> {
+        telemetry::seal_payload(payload, key_id, public_key, device_id).map(|envelope| {
+            json!({
+                "id": device_id,
+                "uuid": payload["uuid"],
+                "betterdesk_envelope": envelope,
+            })
+        })
+    };
+
+    match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
+        Ok((key_id, public_key)) => match try_seal(&key_id, &public_key) {
+            Ok(request) => request,
+            Err(err) => {
+                log::warn!("BetterDesk telemetry payload was not sealed: {err}; retrying once");
+                crate::hbbs_http::betterdesk::invalidate_telemetry_server_key();
+                match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
+                    Ok((key_id, public_key)) => match try_seal(&key_id, &public_key) {
+                        Ok(request) => request,
+                        Err(err) => {
+                            log::warn!("BetterDesk telemetry payload was not sealed after retry: {err}");
+                            payload.clone()
+                        }
+                    },
+                    Err(err) => {
+                        log::warn!("BetterDesk telemetry key unavailable after seal retry: {err}");
+                        payload.clone()
+                    }
+                }
+            }
+        },
+        Err(err) => {
+            log::warn!("BetterDesk telemetry key unavailable: {err}; invalidating cache and retrying");
+            crate::hbbs_http::betterdesk::invalidate_telemetry_server_key();
+            match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
+                Ok((key_id, public_key)) => match try_seal(&key_id, &public_key) {
+                    Ok(request) => request,
+                    Err(err) => {
+                        log::warn!("BetterDesk telemetry payload was not sealed after key retry: {err}");
+                        payload.clone()
+                    }
+                },
+                Err(err) => {
+                    log::warn!("BetterDesk telemetry key unavailable after retry: {err}");
+                    payload.clone()
+                }
             }
         }
     }
@@ -409,6 +523,13 @@ fn strategy_option_locked(key: &str) -> bool {
         return true;
     }
     if matches!(key, "conn-type" | "remote-connection-mode") {
+        return true;
+    }
+    // The enrolment token is a local admission secret. A server that could set
+    // or clear it over heartbeat strategy would be able to enrol (or de-enrol)
+    // the device on the operator's behalf, which defeats the point of the
+    // credential.
+    if key == "betterdesk-enrollment-token" {
         return true;
     }
     // Support Agent: never accept server/network flips that would leave incoming-only fleet.

@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 // import 'package:flutter/services.dart';
 
 import '../../common/shared_state.dart';
+import '../../utils/multi_window_manager.dart';
 
 class DesktopTabPage extends StatefulWidget {
   const DesktopTabPage({Key? key}) : super(key: key);
@@ -20,6 +21,9 @@ class DesktopTabPage extends StatefulWidget {
 
   static void onAddSetting(
       {SettingsTabKey initialPage = SettingsTabKey.general}) {
+    if (bind.isIncomingOnly() || bind.isDisableSettings()) {
+      return;
+    }
     try {
       DesktopTabController tabController = Get.find<DesktopTabController>();
       tabController.add(TabInfo(
@@ -39,6 +43,7 @@ class DesktopTabPage extends StatefulWidget {
 
 class _DesktopTabPageState extends State<DesktopTabPage> {
   final tabController = DesktopTabController(tabType: DesktopTabType.main);
+  bool? _lastIncomingOnly;
 
   _DesktopTabPageState() {
     RemoteCountState.init();
@@ -62,6 +67,24 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
           setResizable(true);
         }
       };
+    }
+  }
+
+  Future<void> _syncMainWindowForMode(bool incomingOnly,
+      {bool leavingIncomingOnly = false}) async {
+    if (incomingOnly) {
+      setResizable(false);
+      await windowManager.setSize(getIncomingOnlyHomeSize());
+      return;
+    }
+    // Incoming-only leaves a fixed ~280px unresizable window; restore a usable
+    // main size when leaving that mode or when a saved position is still tiny.
+    setResizable(true);
+    final size = await windowManager.getSize();
+    if (leavingIncomingOnly || size.width < 700 || size.height < 500) {
+      await windowManager.setSize(const Size(800, 600));
+      await windowManager.center();
+      await saveWindowPosition(WindowType.Main, flush: true);
     }
   }
 
@@ -92,7 +115,16 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
+      final _ = stateGlobal.connectionModeRevision.value;
       final isIncomingOnly = bind.isIncomingOnly();
+      if (_lastIncomingOnly != isIncomingOnly) {
+        final leavingIncomingOnly = _lastIncomingOnly == true && !isIncomingOnly;
+        _lastIncomingOnly = isIncomingOnly;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncMainWindowForMode(isIncomingOnly,
+              leavingIncomingOnly: leavingIncomingOnly);
+        });
+      }
       if (isIncomingOnly) {
         tabController.onSelected = (key) {
           if (key == kTabLabelHomePage) {
@@ -106,9 +138,11 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
       } else {
         tabController.onSelected = null;
       }
-      final tabWidget = Container(
-          key: ValueKey(stateGlobal.connectionModeRevision.value),
-          child: Scaffold(
+      // Do not key the whole tab shell on connectionModeRevision: remounting
+      // disposes open Settings pages and leaves an empty content pane after
+      // normal ↔ incoming-only toggles. Mode changes only need onSelected /
+      // window-size sync above.
+      final tabWidget = Scaffold(
               backgroundColor: Theme.of(context).colorScheme.background,
               body: DesktopTab(
                 controller: tabController,
@@ -121,7 +155,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
                     isClose: false,
                   ),
                 ),
-              )));
+              ));
       return isMacOS || kUseCompatibleUiMode
           ? tabWidget
           : DragToResizeArea(

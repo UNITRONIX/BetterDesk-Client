@@ -20,9 +20,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_hbb/utils/platform_channel.dart';
 import 'package:get/get.dart';
-import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
@@ -53,9 +51,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   var watchIsCanRecordAudio = false;
   Timer? _updateTimer;
   bool isCardClosed = false;
-  final _genericServerController = TextEditingController();
-  var _genericSetupBusy = false;
-  var _genericSetupMessage = '';
+  var _genericSetupWindowOpened = false;
 
   final RxBool _editHover = false.obs;
   final RxBool _block = false.obs;
@@ -65,16 +61,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final isIncomingOnly = bind.isIncomingOnly();
-    return _buildBlock(
-        child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        buildLeftPane(context),
-        if (!isIncomingOnly) const VerticalDivider(width: 1),
-        if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
-      ],
-    ));
+    return Obx(() {
+      // Rebuild when a remote connection-mode command changes revision.
+      final _ = stateGlobal.connectionModeRevision.value;
+      final isIncomingOnly = bind.isIncomingOnly();
+      return _buildBlock(
+          child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          buildLeftPane(context),
+          if (!isIncomingOnly) const VerticalDivider(width: 1),
+          if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
+        ],
+      ));
+    });
   }
 
   Widget _buildBlock({required Widget child}) {
@@ -99,10 +99,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: loadLogo(),
       ),
       buildTip(context),
-      if (isGenericSupport) buildGenericSupportSetup(context),
-      if (isIncomingOnly && !isGenericSupport) buildGenericPairingQr(context),
+      if (isGenericSupport) buildGenericSupportPairingButton(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (isIncomingOnly &&
+          bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty)
+        buildRequestHelpButton(context),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -196,142 +198,69 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  Widget buildGenericSupportSetup(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor.withOpacity(.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Connect BetterDesk Support',
-              style: theme.textTheme.titleSmall),
-          const SizedBox(height: 6),
-          const Text(
-            'Enter the public BetterDesk address. The server will provide the remaining configuration after activation.',
-            style: TextStyle(fontSize: 11),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _genericServerController,
-            keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'BetterDesk server',
-              hintText: 'https://support.example.com',
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _genericSetupBusy ? null : _configureGenericSupport,
-              child: _genericSetupBusy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Connect'),
-            ),
-          ),
-          if (_genericSetupMessage.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(_genericSetupMessage,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: theme.colorScheme.error,
-                )),
-          ],
-        ],
+  Widget buildGenericSupportPairingButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _openGenericSupportPairingWindow,
+          icon: const Icon(Icons.link, size: 16),
+          label: Text(translate('Connect with a code')),
+        ),
       ),
     );
   }
 
-  Widget buildGenericPairingQr(BuildContext context) {
-    final server = bind.mainGetOptionSync(key: 'api-server').trim();
-    final deviceId = gFFI.serverModel.serverId.text.trim();
-    if (server.isEmpty || deviceId.isEmpty || deviceId == 'Generating ...') {
-      return const SizedBox.shrink();
-    }
-    final payload = jsonEncode({
-      'type': 'betterdesk-agent-pairing',
-      'version': 1,
-      'server': server,
-      'device_id': deviceId,
-    });
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          const Text('Activate this agent from the BetterDesk panel',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          QrImageView(data: payload, size: 170, backgroundColor: Colors.white),
-          const SizedBox(height: 4),
-          Text(deviceId, textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10)),
-        ],
+  Widget buildRequestHelpButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: () => _submitHelpRequest(context),
+          icon: const Icon(Icons.support_agent, size: 16),
+          label: Text(translate('Request help')),
+        ),
       ),
     );
   }
 
-  Future<void> _configureGenericSupport() async {
-    final input = _genericServerController.text.trim();
-    Uri? parsed;
+  Future<void> _submitHelpRequest(BuildContext context) async {
     try {
-      parsed = Uri.parse(input);
-    } catch (_) {}
-    if (parsed == null ||
-        !parsed.hasAuthority ||
-        !{'http', 'https'}.contains(parsed.scheme.toLowerCase())) {
-      setState(() => _genericSetupMessage = 'Use a valid http(s) server address.');
+      await bind.mainSetCommon(key: 'help-request-message', value: '');
+      final raw = await bind.mainGetCommon(key: 'help-request');
+      final result = jsonDecode(raw);
+      if (result is Map && result['ok'] == true) {
+        showToast(translate('Help request sent'));
+      } else {
+        final key = (result is Map ? result['error_key'] : null)?.toString() ??
+            'help-request-failed';
+        showToast(translate(_helpRequestErrorText(key)));
+      }
+    } catch (e) {
+      debugPrint('help request failed: $e');
+      showToast(translate('Could not send help request'));
+    }
+  }
+
+  String _helpRequestErrorText(String key) {
+    switch (key) {
+      case 'help-request-not-enrolled':
+        return 'Device is not enrolled yet';
+      case 'help-request-not-configured':
+        return 'Connect with a code first';
+      default:
+        return 'Could not send help request';
+    }
+  }
+
+  Future<void> _openGenericSupportPairingWindow() async {
+    if (bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty) {
       return;
     }
-    final origin = Uri(
-      scheme: parsed.scheme.toLowerCase(),
-      host: parsed.host,
-      port: parsed.hasPort ? parsed.port : null,
-    ).toString().replaceFirst(RegExp(r'/$'), '');
-    setState(() {
-      _genericSetupBusy = true;
-      _genericSetupMessage = '';
-    });
-    try {
-      final response = await http.get(Uri.parse('$origin/api/server-key'));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw Exception('Server key request failed (${response.statusCode}).');
-      }
-      final decoded = jsonDecode(response.body);
-      final serverKey = decoded is Map ? (decoded['key'] ?? '') : '';
-      if (serverKey is! String || serverKey.trim().isEmpty) {
-        throw Exception('The server did not return its public key.');
-      }
-      final authority = parsed.host +
-          (parsed.hasPort ? ':${parsed.port}' : '');
-      await bind.mainSetOption(key: 'custom-rendezvous-server', value: authority);
-      await bind.mainSetOption(key: 'relay-server', value: authority);
-      await bind.mainSetOption(key: 'api-server', value: origin);
-      await bind.mainSetOption(key: 'key', value: serverKey.trim());
-      if (mounted) setState(() => _genericSetupMessage = '');
-    } catch (error) {
-      if (mounted) {
-        setState(() => _genericSetupMessage = error.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) setState(() => _genericSetupBusy = false);
-    }
+    await rustDeskWinManager.openSupportPairingWindow();
+    _genericSetupWindowOpened = true;
   }
 
   buildRightPane(BuildContext context) {
@@ -380,7 +309,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                                   ?.color
                                   ?.withOpacity(0.5)),
                         ).marginOnly(top: 5),
-                        buildPopupMenu(context)
+                        if (!bind.isIncomingOnly()) buildPopupMenu(context)
                       ],
                     ),
                   ),
@@ -521,7 +450,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           ),
                           onHover: (value) => refreshHover.value = value,
                         ).marginOnly(right: 8, top: 4),
-                      if (!bind.isDisableSettings())
+                      if (!bind.isIncomingOnly() && !bind.isDisableSettings())
                         InkWell(
                           child: Tooltip(
                             message: translate('Change Password'),
@@ -677,7 +606,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       return buildInstallCard("", systemError, "", () {});
     }
 
-    if (isWindows && !bind.isDisableInstallation()) {
+    // Support Agents (incoming-only / portable) intentionally skip the UAC
+    // install nudge — they are meant to run without installing.
+    if (isWindows && !bind.isDisableInstallation() && !bind.isIncomingOnly()) {
       if (!bind.mainIsInstalled()) {
         return buildInstallCard(
             "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
@@ -988,7 +919,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
       if (!isChattyMethod(call.method)) {
         debugPrint(
-          "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+          "[Main] call ${call.method} with args ${call.arguments} from $fromWindowId");
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
@@ -999,6 +930,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             (await window_size.getScreenList()).map(screenToMap).toList());
       } else if (call.method == kWindowActionRebuild) {
         reloadCurrentWindow();
+      } else if (call.method == kWindowEventSupportPairingDone) {
+        _genericSetupWindowOpened = false;
+        if (mounted) {
+          setState(() {});
+          _updateWindowSize();
+        }
       } else if (call.method == kWindowEventShow) {
         await rustDeskWinManager.registerActiveWindow(call.arguments["id"]);
       } else if (call.method == kWindowEventHide) {
@@ -1060,6 +997,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (bind.isIncomingOnly()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _updateWindowSize();
+        if (bind.mainGetOptionSync(key: 'api-server').trim().isEmpty) {
+          windowOnTop(null);
+          _openGenericSupportPairingWindow();
+        }
       });
     }
     WidgetsBinding.instance.addObserver(this);
@@ -1081,7 +1022,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
-    _genericServerController.dispose();
     _uniLinksSubscription?.cancel();
     Get.delete<RxBool>(tag: 'stop-service');
     _updateTimer?.cancel();
