@@ -117,7 +117,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release create "$RELEASE_TAG" out/* --target "$GITHUB_SHA" \
+          gh release create "$RELEASE_TAG" out/* --target "$GITHUB_SHA" --latest=false \
             --title "BetterDesk QuickSupport $RELEASE_TAG" \
             --notes "Windows Portable and Installer EXEs configured for this BetterDesk instance."
 
