@@ -2170,7 +2170,6 @@ pub mod sessions {
             }
             session.close();
         }
-        update_session_count_to_server();
         sessions.len()
     }
 

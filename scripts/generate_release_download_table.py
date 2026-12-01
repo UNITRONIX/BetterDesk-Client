@@ -73,12 +73,14 @@ def _classify_desktop(name: str) -> tuple[str, str, str] | None:
 def _classify_support(name: str) -> tuple[str, str, str] | None:
     """Return (platform, arch, kind) for Support Agent assets."""
     m = re.match(
-        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)\.(zip|tar\.gz|msi|exe)$",
+        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|msi|exe)$",
         name,
     )
     if not m:
         return None
-    platform, arch, ext = m.groups()
+    platform, arch, setup, ext = m.groups()
+    if setup:
+        return ("windows", arch, "setup-exe") if platform == "windows" and ext == "exe" else None
     kind = {
         "zip": "portable",
         "tar.gz": "portable",
@@ -105,7 +107,8 @@ def index_assets(asset_dir: Path, product: str) -> dict[tuple[str, str, str], st
 def _cell(assets: dict[tuple[str, str, str], str], platform: str, arch: str, repo: str, tag: str) -> str:
     parts: list[str] = []
     if platform == "windows":
-        for kind, label in (("exe", "EXE"), ("msi", "MSI"), ("portable", "Portable")):
+        exe_label = "Portable EXE" if (platform, arch, "setup-exe") in assets else "EXE"
+        for kind, label in (("exe", exe_label), ("setup-exe", "Installer EXE"), ("msi", "MSI"), ("portable", "Portable")):
             name = assets.get((platform, arch, kind))
             if not name:
                 continue

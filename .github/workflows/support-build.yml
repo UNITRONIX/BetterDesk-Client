@@ -15,6 +15,10 @@ on:
         description: "Expected BetterDesk-Client commit"
         required: true
         type: string
+      release_tag:
+        description: "Optional configured Windows release tag (support-qs-vX.Y.Z)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -25,14 +29,28 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       BETTERDESK_SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
+      PROFILE_PUBLIC_KEY: ${{ vars.BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      CLIENT_COMMIT: ${{ inputs.client_commit }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.client_commit }}
       - name: Validate incoming-only payload
         run: |
+          set -euo pipefail
           python3 -m pip install --disable-pip-version-check PyNaCl
-          python3 scripts/validate_embedded_support_config.py
+          args=()
+          if [[ -n "$PROFILE_PUBLIC_KEY" ]]; then
+            printf '%s\n' "$PROFILE_PUBLIC_KEY" > "$RUNNER_TEMP/support-profile.pub"
+            args+=(--public-key "$RUNNER_TEMP/support-profile.pub")
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^support-qs-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test "$CLIENT_COMMIT" = "$GITHUB_SHA"
+            args+=(--quicksupport)
+          fi
+          python3 scripts/validate_embedded_support_config.py "${args[@]}"
 
   build:
     needs: validate
@@ -43,6 +61,65 @@ jobs:
       support-config-b64: ${{ inputs.config_b64 }}
       source-ref: ${{ inputs.client_commit }}
     secrets: inherit
+
+  package-windows-qs:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: betterdesk-windows-installers-*
+          path: raw
+          merge-multiple: true
+
+      - name: Collect configured Windows EXEs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir out
+          for arch in x86_64 aarch64; do
+            for variant in "" "-install"; do
+              exe="$(find raw -type f -name "betterdesk-*-${arch}${variant}.exe" -print -quit)"
+              test -s "$exe"
+              cp "$exe" "out/betterdesk-support-configured-windows-${arch}${variant}.exe"
+            done
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: betterdesk-support-configured-windows-${{ inputs.generation_id }}
+          path: out/*.exe
+          if-no-files-found: error
+
+  release-windows-qs:
+    if: inputs.release_tag != ''
+    needs: package-windows-qs
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: betterdesk-support-configured-windows-${{ inputs.generation_id }}
+          path: out
+      - name: Prepare release manifest
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check PyNaCl
+          python3 scripts/package_quicksupport_release.py out
+        env:
+          BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED }}
+      - name: Publish configured Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release create "$RELEASE_TAG" out/* --target "$GITHUB_SHA" \
+            --title "BetterDesk QuickSupport $RELEASE_TAG" \
+            --notes "Windows Portable and Installer EXEs configured for this BetterDesk instance."
 
   package:
     needs: build
@@ -86,8 +163,8 @@ jobs:
           mkdir -p out
 
           for arch in x86_64 aarch64; do
-            src="$(find "raw/windows" -type d -path "*rustdesk-unsigned-windows-${arch}/rustdesk" -print -quit)"
-            test -n "${src}"
+            src="raw/windows/rustdesk-unsigned-windows-${arch}"
+            test -s "${src}/betterdesk.exe"
             mkdir -p "stage/windows-${arch}"
             cp -a "${src}/." "stage/windows-${arch}/"
             if find "stage/windows-${arch}" -iname custom.txt -o -name .custom-txt-here | grep -q .; then

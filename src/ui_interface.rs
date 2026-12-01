@@ -1466,7 +1466,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                             Ok(Some(ipc::Data::ConnectionModeChanged(Some(mode)))) => {
                                 if mode == "incoming-only" {
                                     #[cfg(feature = "flutter")]
-                                    crate::flutter::sessions::close_outgoing_sessions();
+                                    {
+                                        crate::flutter::sessions::close_outgoing_sessions();
+                                        if let Err(err) = c.send(&ipc::Data::ControllingSessionCount(0)).await {
+                                            log::trace!("Failed to report controlling session count: {err}");
+                                        }
+                                    }
                                 }
                                 let mut status = UI_STATUS.lock().unwrap();
                                 status.connection_mode = mode;

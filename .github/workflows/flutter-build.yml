@@ -42,6 +42,7 @@ env:
   MACOS_P12_BASE64: "${{ secrets.MACOS_P12_BASE64 }}"
   UPLOAD_ARTIFACT: "${{ inputs.upload-artifact }}"
   BETTERDESK_SUPPORT_CONFIG_B64: "${{ inputs.support-config-b64 }}"
+  BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY: "${{ inputs.support-config-b64 != '' && vars.BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY || '' }}"
   BETTERDESK_GENERIC_SUPPORT: "${{ inputs.generic-support && '1' || '' }}"
   SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}-2"
 
@@ -351,6 +352,10 @@ jobs:
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
           cp ./SignOutput/betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
+          if [[ "$BETTERDESK_GENERIC_SUPPORT" == 1 || -n "$BETTERDESK_SUPPORT_CONFIG_B64" ]]; then
+            BETTERDESK_PORTABLE_SETUP=1 cargo build --locked --release -p rustdesk-portable-packer
+            mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-install.exe
+          fi
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2

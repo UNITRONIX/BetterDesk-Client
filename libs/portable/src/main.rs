@@ -166,7 +166,11 @@ fn setup(
     } else {
         // home dir
         if let Some(dir) = dirs::data_local_dir() {
-            dir.join(app_dir_name(&reader.exe))
+            let mut app_dir = app_dir_name(&reader.exe);
+            if option_env!("BETTERDESK_PORTABLE_SETUP") == Some("1") {
+                app_dir.push_str("-setup");
+            }
+            dir.join(app_dir)
         } else {
             eprintln!("not found data local dir");
             return None;
@@ -283,7 +287,9 @@ fn main() -> Result<(), String> {
         }
         i += 1;
     }
-    let click_setup = args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");
+    let click_setup = args.is_empty()
+        && (option_env!("BETTERDESK_PORTABLE_SETUP") == Some("1")
+            || arg_exe.to_lowercase().ends_with("install.exe"));
     #[cfg(windows)]
     let quick_support = args.is_empty() && win::is_quick_support_exe(&arg_exe);
     #[cfg(not(windows))]

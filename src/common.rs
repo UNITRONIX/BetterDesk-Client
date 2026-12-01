@@ -2484,7 +2484,14 @@ pub fn load_embedded_support_client() -> bool {
         return false;
     }
 
-    read_custom_client(config);
+    if let Some(key) = option_env!("BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        read_custom_client_with_key(config, key);
+    } else {
+        read_custom_client(config);
+    }
     if !config::is_permanent_incoming_only() {
         log::error!(
             "Embedded BetterDesk Support config was rejected: \
@@ -2603,6 +2610,11 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    const BETTERDESK_KEY: &str = include_str!("../res/betterdesk/custom-client-signing.pub");
+    read_custom_client_with_key(config, BETTERDESK_KEY);
+}
+
+fn read_custom_client_with_key(config: &str, key: &str) {
     let config = config.trim();
     if config.is_empty() {
         return;
@@ -2618,11 +2630,7 @@ pub fn read_custom_client(config: &str) {
         log::error!("Failed to decode custom client config");
         return;
     };
-    // Prefer BetterDesk OEM pubkey (res/betterdesk/custom-client-signing.pub).
-    // Generate with scripts/generate_custom_client_signing_key.py for the panel Generator.
-    const BETTERDESK_KEY: &str =
-        include_str!("../res/betterdesk/custom-client-signing.pub");
-    let key = BETTERDESK_KEY.trim();
+    let key = key.trim();
     if key.is_empty() {
         log::error!("BetterDesk custom-client signing public key is empty; use plain JSON custom.txt or generate keys");
         return;

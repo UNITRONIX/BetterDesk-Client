@@ -19,6 +19,7 @@ def fail(message: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--quicksupport", action="store_true")
     parser.add_argument("--payload", default="", help="Signed base64 payload")
     parser.add_argument(
         "--public-key",
@@ -67,6 +68,11 @@ def main() -> int:
         return fail("Support payload must hide server settings")
     if "default-settings" in payload:
         return fail("Support payload must not expose default-settings")
+    if args.quicksupport and (
+        overrides.get("approve-mode") != "click"
+        or overrides.get("allow-logon-screen-password") != "N"
+    ):
+        return fail("QuickSupport must require click approval")
 
     print("Embedded Support payload: valid incoming-only profile")
     return 0

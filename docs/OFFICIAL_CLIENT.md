@@ -135,6 +135,26 @@ Fleet lock: te same pola w `override-settings` (+ opcjonalnie `hide-server-setti
 
 ## Support Agent (incoming-only, jak QuickSupport)
 
+### QuickSupport z profilem Twojej instancji
+
+Na Windows x64 skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz publiczne adresy ID, relay i HTTPS API oraz zawartość `id_ed25519.pub` z serwera. Narzędzia z [instrukcji buildu Windows](BUILD_DESKTOP.md) i wygenerowany Flutter bridge są wymagane. Skrypt domyślnie czyta ustawienia narzędzi z `%ProgramData%\BetterDesk\build.env`.
+
+```cmd
+python -m pip install PyNaCl -r libs/portable/requirements.txt
+python scripts/build_windows_qs.py "%USERPROFILE%\betterdesk-qs.json" --validate-only
+python scripts/build_windows_qs.py "%USERPROFILE%\betterdesk-qs.json"
+```
+
+Skrypt tworzy parę kluczy podpisujących profil w `%LOCALAPPDATA%\BetterDesk\QS-signing` przy pierwszym użyciu i korzysta z niej przy kolejnych buildach. Skopiuj oba EXE z katalogu `target/qs-windows-*` na VM. Do udostępnienia ich przez portal użyj tych samych nazw plików i katalogu `BETTERDESK_PORTAL_WINDOWS_QS_DIR`.
+
+#### Build w GitHub Actions
+
+Workflow [BetterDesk embedded Support build](../.github/workflows/support-build.yml) przyjmuje podpisany profil oparty na [przykładzie Support Agent](../examples/betterdesk-support-agent.example.json). Profil zawiera publiczne adresy serwera ID, relay i API oraz klucz publiczny rendezvous. Ustaw klucz publiczny podpisujący profil w zmiennej repozytorium `BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY`. Bez tej zmiennej workflow korzysta z klucza `res/betterdesk/custom-client-signing.pub`.
+
+Do testu pobierz artefakt `betterdesk-support-configured-windows-<generation_id>`. Aby panel mógł zaimportować wydanie, podaj `release_tag` w formacie `support-qs-vX.Y.Z`, dodaj `approve-mode=click` i `allow-logon-screen-password=N` w `override-settings` przed podpisaniem profilu oraz ustaw osobny sekret `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. W obu wariantach EXE agent czyta profil z własnego binarium. Rejestracja urządzeń działa zgodnie z polityką serwera.
+
+Wydania ogólne `support-v*` mają warianty Portable EXE i Installer EXE. Przy pierwszym uruchomieniu użytkownik podaje adres BetterDeska i paruje agenta.
+
 Support Agent to **osobny SKU** Generatora (patrz dualizm powyżej): użytkownik widzi **ID + hasło**, **nie łączy się** do innych urządzeń, a technik łączy się z **pełnego** BetterDesk desktop **do** agenta. Zdalny pulpit (input) jest jednokierunkowy (controller → host); chat / schowek / pliki mogą działać w obie strony wg uprawnień sesji.
 
 Nie wymaga nowego protokołu — hard setting `conn-type: incoming` (`is_incoming_only()` w [`libs/hbb_common/src/config.rs`](../libs/hbb_common/src/config.rs); blokada outbound w [`src/client.rs`](../src/client.rs); UI w [`flutter/lib/desktop/pages/desktop_home_page.dart`](../flutter/lib/desktop/pages/desktop_home_page.dart)).

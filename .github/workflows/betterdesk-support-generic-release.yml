@@ -116,12 +116,14 @@ jobs:
             (cd "$source" && zip -qr "../../out/betterdesk-support-generic-windows-${arch}.zip" .)
 
             # Prefer built EXE/MSI from SignOutput (same generic-support binary).
-            local exe msi
+            local exe setup msi
             exe="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}.exe" | head -n1 || true)"
+            setup="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}-install.exe" -print -quit)"
             msi="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}.msi" | head -n1 || true)"
-            if [ -n "$exe" ]; then
-              cp "$exe" "out/betterdesk-support-generic-windows-${arch}.exe"
-            fi
+            test -s "$exe"
+            test -s "$setup"
+            cp "$exe" "out/betterdesk-support-generic-windows-${arch}.exe"
+            cp "$setup" "out/betterdesk-support-generic-windows-${arch}-install.exe"
             if [ -n "$msi" ]; then
               cp "$msi" "out/betterdesk-support-generic-windows-${arch}.msi"
             else
@@ -169,12 +171,14 @@ jobs:
                   name = item.name
                   parts = name.removeprefix("betterdesk-support-generic-")
                   match = re.match(
-                      r"^(windows|linux|macos)-([a-z0-9_]+)\.(zip|tar\.gz|msi|exe)$",
+                      r"^(windows|linux|macos)-([a-z0-9_]+?)(-install)?\.(zip|tar\.gz|msi|exe)$",
                       parts,
                   )
                   if not match:
                       raise SystemExit(f"unexpected generic asset name: {name}")
-                  platform, arch, ext = match.groups()
+                  platform, arch, setup, ext = match.groups()
+                  if setup and (platform != "windows" or ext != "exe"):
+                      raise SystemExit(f"unexpected setup asset name: {name}")
                   fmt = {
                       "zip": "portable",
                       "tar.gz": "portable",
@@ -185,7 +189,7 @@ jobs:
                       "name": name,
                       "platform": platform,
                       "arch": arch,
-                      "format": fmt,
+                      "format": "setup-exe" if setup else fmt,
                       "sha256": hashlib.sha256(item.read_bytes()).hexdigest(),
                       "size": item.stat().st_size,
                   })
@@ -250,8 +254,8 @@ jobs:
           {
             echo "### Notes"
             echo
-            echo "- Windows: portable **ZIP**, self-extracting **EXE**, and installed **MSI** when the build produced them."
-            echo "- Server URL is entered on first run (QR pairing) — nothing is baked into these artifacts."
+            echo "- Windows: **Portable EXE** and **Installer EXE**, with ZIP and MSI available for existing deployment workflows."
+            echo "- On first run enter your BetterDesk server URL and pair with a QR code or one-time code."
             echo "- Panel path: **BetterDesk Agents → Import latest release** (requires a signed \`support-v*\` release)."
             echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           } > support-extra.md

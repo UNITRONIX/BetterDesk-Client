@@ -54,7 +54,7 @@ def main() -> int:
         return 1
 
     try:
-        payload = json.loads(args.json_file.read_text(encoding="utf-8"))
+        payload = json.loads(args.json_file.read_text(encoding="utf-8-sig"))
         raw = json.dumps(
             payload,
             ensure_ascii=False,
