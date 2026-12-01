@@ -270,19 +270,28 @@ jobs:
         env:
           VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.vcpkg-triplet }}
         run: |
-          if ! $VCPKG_ROOT/vcpkg \
+          # GitHub CDN intermittently returns HTTP 618 for tools (e.g. ninja)
+          # that vcpkg downloads during install; retry a couple of times.
+          attempt=1
+          max_attempts=3
+          until $VCPKG_ROOT/vcpkg \
             install \
             --triplet ${{ matrix.job.vcpkg-triplet }} \
-            --x-install-root="$VCPKG_ROOT/installed"; then
-            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
-              echo "$_1:"
-              echo "======"
-              cat "$_1"
-              echo "======"
-              echo ""
-            done
-            exit 1
-          fi
+            --x-install-root="$VCPKG_ROOT/installed"; do
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+                echo "$_1:"
+                echo "======"
+                cat "$_1"
+                echo "======"
+                echo ""
+              done
+              exit 1
+            fi
+            echo "::warning::vcpkg install failed (attempt ${attempt}/${max_attempts}); retrying after CDN blip"
+            attempt=$((attempt + 1))
+            sleep 20
+          done
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
         shell: bash
 
@@ -650,18 +659,27 @@ jobs:
 
       - name: Install vcpkg dependencies
         run: |
-          if ! $VCPKG_ROOT/vcpkg \
+          # GitHub CDN intermittently returns HTTP 618 for tools (e.g. ninja)
+          # that vcpkg downloads during install; retry a couple of times.
+          attempt=1
+          max_attempts=3
+          until $VCPKG_ROOT/vcpkg \
             install \
-            --x-install-root="$VCPKG_ROOT/installed"; then
-            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
-              echo "$_1:"
-              echo "======"
-              cat "$_1"
-              echo "======"
-              echo ""
-            done
-            exit 1
-          fi
+            --x-install-root="$VCPKG_ROOT/installed"; do
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+                echo "$_1:"
+                echo "======"
+                cat "$_1"
+                echo "======"
+                echo ""
+              done
+              exit 1
+            fi
+            echo "::warning::vcpkg install failed (attempt ${attempt}/${max_attempts}); retrying after CDN blip"
+            attempt=$((attempt + 1))
+            sleep 20
+          done
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
 
       - name: Show version information (Rust, cargo, Clang)
@@ -883,19 +901,28 @@ jobs:
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         run: |
           sudo apt install -y libva-dev && apt show libva-dev
-          if ! $VCPKG_ROOT/vcpkg \
+          # GitHub CDN intermittently returns HTTP 618 for tools (e.g. ninja)
+          # that vcpkg downloads during install; retry a couple of times.
+          attempt=1
+          max_attempts=3
+          until $VCPKG_ROOT/vcpkg \
             install \
             --triplet ${{ matrix.job.vcpkg-triplet }} \
-            --x-install-root="$VCPKG_ROOT/installed"; then
-            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
-              echo "$_1:"
-              echo "======"
-              cat "$_1"
-              echo "======"
-              echo ""
-            done
-            exit 1
-          fi
+            --x-install-root="$VCPKG_ROOT/installed"; do
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+                echo "$_1:"
+                echo "======"
+                cat "$_1"
+                echo "======"
+                echo ""
+              done
+              exit 1
+            fi
+            echo "::warning::vcpkg install failed (attempt ${attempt}/${max_attempts}); retrying after CDN blip"
+            attempt=$((attempt + 1))
+            sleep 20
+          done
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
         shell: bash
 
