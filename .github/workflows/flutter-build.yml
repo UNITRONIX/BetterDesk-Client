@@ -248,6 +248,18 @@ jobs:
           prefix-key: ${{ matrix.job.os }}
 
       - name: Setup vcpkg with Github Actions binary cache
+        id: setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      # GitHub CDN intermittently returns HTTP 618 for vcpkg-tool binaries during
+      # bootstrap (and GHA cache restore can 400). One retry usually clears it.
+      - name: Setup vcpkg with Github Actions binary cache (retry)
+        if: steps.setup-vcpkg.outcome == 'failure'
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: C:\vcpkg
@@ -620,6 +632,17 @@ jobs:
           path: ./
 
       - name: Setup vcpkg with Github Actions binary cache
+        id: setup-vcpkg
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      # GitHub CDN intermittently returns HTTP 618 for vcpkg-tool binaries during
+      # bootstrap (and GHA cache restore can 400). One retry usually clears it.
+      - name: Setup vcpkg with Github Actions binary cache (retry)
+        if: steps.setup-vcpkg.outcome == 'failure'
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
@@ -837,7 +860,19 @@ jobs:
           echo "${user_base}/bin" >> "${GITHUB_PATH}"
 
       - name: Setup vcpkg with Github Actions binary cache
+        id: setup-vcpkg
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
+        continue-on-error: true
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      # GitHub CDN intermittently returns HTTP 618 for vcpkg-tool binaries during
+      # bootstrap (and GHA cache restore can 400). One retry usually clears it.
+      - name: Setup vcpkg with Github Actions binary cache (retry)
+        if: (matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true') && steps.setup-vcpkg.outcome == 'failure'
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
