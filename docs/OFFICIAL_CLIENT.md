@@ -137,7 +137,7 @@ Fleet lock: te same pola w `override-settings` (+ opcjonalnie `hide-server-setti
 
 ### QuickSupport z profilem Twojej instancji
 
-Skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz w polu `agent-name` na przykład `IT Support`, aby okno miało nazwę `BetterDesk - IT Support`. Puste pole daje nazwę `BetterDesk`. Uzupełnij publiczne adresy ID, relay i HTTPS API oraz klucz publiczny z `id_ed25519.pub`.
+Skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz w polu `agent-name` na przykład `IT Support`, aby agent miał nazwę `BetterDesk - IT Support`. Puste pole daje nazwę `BetterDesk`. W skonfigurowanym instalatorze Windows ta nazwa pojawia się też w domyślnym katalogu w `Program Files`, skrótach i na liście aplikacji. Używaj liter ASCII, cyfr, spacji, łączników i podkreśleń. Uzupełnij publiczne adresy ID, relay i HTTPS API oraz klucz publiczny z `id_ed25519.pub`.
 
 Do lokalnego buildu Windows x64 potrzebujesz narzędzi z [instrukcji buildu Windows](BUILD_DESKTOP.md) i wygenerowanego Flutter bridge. Skrypt domyślnie czyta ustawienia z `%ProgramData%\BetterDesk\build.env`.
 
@@ -160,7 +160,38 @@ Artefakt `betterdesk-support-<generation_id>` zawiera również paczki z tym sam
 - **Linux** Instalator `.deb` działa na Debianie i Ubuntu. Po rozpakowaniu archiwum portable uruchom `./root/usr/share/rustdesk/betterdesk` w rozpakowanym katalogu z bibliotekami i danymi.
 - **macOS** Z obrazu `.dmg` przeciągnij aplikację do `Applications`. Wersja portable to pakiet `.app` w archiwum `.tar.gz`. Workflow preferuje notaryzowany `.dmg`, gdy build ma dostęp do danych podpisywania Apple.
 
-Wydania ogólne `support-v*` mają warianty Portable EXE i Installer EXE. Przy pierwszym uruchomieniu użytkownik podaje adres BetterDeska i paruje agenta.
+### Wydanie Support Agent po merge do mastera
+
+Pakiety buduje repozytorium `BetterDesk-Client`. Repozytorium `BetterDesk` dostarcza konsolę i portal, które weryfikują i udostępniają gotowe paczki.
+
+#### Wydanie ogólne dla Windows, Linuksa i macOS
+
+1. W repozytorium `BetterDesk-Client` otwórz **Actions → BetterDesk Support Agent generic release → Run workflow**. Wybierz `master`. W polu `source_ref` podaj SHA commita po merge’u, a `publish_release` ustaw na `false`. [Ręczne uruchamianie workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+2. W podsumowaniu zakończonego przebiegu pobierz z **Artifacts** paczkę `betterdesk-support-generic-*`. Zawiera ona `manifest.json`, `manifest.sig`, `SHA256SUMS` i pliki do pobrania. Dla każdej architektury x64 i ARM64 oczekuj Windows Portable EXE oraz Installer EXE, Linuksa `.deb` oraz portable `.tar.gz` i macOS `.dmg` oraz aplikacji `.app` w archiwum `.tar.gz`. Windows może mieć dodatkowo ZIP i MSI. [Pobieranie artefaktów](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+3. Na czystych maszynach sprawdź start portable, instalację i odinstalowanie, ponowny start po restarcie i rzeczywistą sesję zdalną. Użyj adresu TEST i sparuj agentów ogólnych. Na Windows sprawdź oba EXE, na Debianie lub Ubuntu `.deb` i archiwum, a na macOS zarówno `.dmg`, jak i aplikację z archiwum. Potwierdź obsługę ARM64 na sprzęcie ARM64.
+4. Po udanym teście utwórz nowy tag `support-vX.Y.Z` na **tym samym przetestowanym commicie** i wypchnij tylko ten tag. Push taga automatycznie uruchomi build i publikację w GitHub Releases. Wybierz numer wyższy od istniejącego wydania w repozytorium. Konsola wybiera najnowsze opublikowane wydanie o pasującym prefiksie.
+5. W konsoli **TEST** wybierz **BetterDesk Agents → Import latest release**. Otwórz `/portal`, sprawdź zakładki **Portable** i **Installers** oraz pobierz próbkę każdej paczki. Po zatwierdzeniu testu wykonaj osobny import w odpowiedniej konsoli.
+
+W kroku 4 możesz wypchnąć tag z PowerShella w repozytorium `BetterDesk-Client`.
+
+```powershell
+git fetch origin master
+$sha = Read-Host "SHA przetestowanego commita"
+$tag = Read-Host "Nowy tag w formacie support-vX.Y.Z"
+git tag $tag $sha
+if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
+```
+
+Workflow potrzebuje sekretu repozytorium `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. Gdy używasz własnego klucza wydania, jego klucz publiczny trafia do `BETTERDESK_SUPPORT_RELEASE_PUBLIC_KEY` w konsoli, a repozytorium wydania do `BETTERDESK_SUPPORT_RELEASE_REPO`, np. `UNITRONIX/BetterDesk-Client`. Domyślny tryb importu pobiera publicznie dostępne wydania `support-v*`. Do testu samego buildu wystarczy artefakt z kroku 2.
+
+Podpis manifestu służy do weryfikacji importu. Do podpisu EXE w Windows workflow korzysta z sekretów `SIGN_BASE_URL` i `SIGN_SECRET_KEY`. Notaryzacja macOS korzysta z `MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY` i `MACOS_NOTARIZE_JSON`. Przed publikacją dla użytkowników sprawdź podpis EXE oraz notaryzację pobranego DMG.
+
+#### QuickSupport z nazwą i adresem konkretnej instancji
+
+1. Przygotuj osobny profil dla TEST z `agent-name`, adresami i publicznym kluczem tej instancji. Podpisz go skryptem `scripts/sign_custom_client_config.py` z opcją `--seed` wskazującą prywatny plik podpisujący profil. Publiczną część tej pary wpisz w zmiennej repozytorium `BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY`. W GitHub Actions wklej wyłącznie podpisany wynik Base64 jako `config_b64`.
+2. Uruchom **Actions → BetterDesk embedded Support build → Run workflow** z `master`. Ustaw `client_commit` na SHA po merge’u, `generation_id` na identyfikator testu, np. `oci-test-1`, i zostaw `release_tag` puste.
+3. Pobierz cztery samodzielne EXE Windows z `betterdesk-support-configured-windows-<generation_id>`. Instalatory i paczki portable Linuksa oraz macOS są w `betterdesk-support-<generation_id>`. Sprawdź, czy paczka łączy się z właściwą instancją bez wpisywania adresu. Na Windows potwierdź też nazwę w Program Files i skrótach, hasło jednorazowe i zapis hasła stałego, jeżeli profil je włącza.
+4. Jeśli chcesz importować skonfigurowane **Windows EXE** przez panel, opublikuj je przez ten sam workflow z `release_tag=support-qs-vX.Y.Z` i `client_commit` identycznym z SHA przebiegu. Na tej konsoli ustaw `BETTERDESK_SUPPORT_RELEASE_KIND=configured-windows`, repozytorium i publiczny klucz wydania. Ten tryb importuje Windows EXE. Skonfigurowane paczki Linuksa i macOS pobiera się obecnie z **Artifacts**.
 
 Support Agent to **osobny SKU** Generatora (patrz dualizm powyżej): użytkownik widzi **ID + hasło**, **nie łączy się** do innych urządzeń, a technik łączy się z **pełnego** BetterDesk desktop **do** agenta. Zdalny pulpit (input) jest jednokierunkowy (controller → host); chat / schowek / pliki mogą działać w obie strony wg uprawnień sesji.
 

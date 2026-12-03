@@ -2476,14 +2476,21 @@ pub fn get_display_app_name() -> String {
     }
 
     let settings = config::HARD_SETTINGS.read().unwrap();
-    let legacy_suffix = match app_name.as_str() {
-        "BetterDesk Client" | "BetterDesk Support Agent" => "",
-        name => name,
-    };
-    format_support_display_name(settings.get("agent-name").map_or(legacy_suffix, String::as_str))
+    format_support_display_name(settings.get("agent-name").map_or_else(
+        || support_name_suffix(&app_name),
+        String::as_str,
+    ))
 }
 
-#[cfg(feature = "flutter")]
+#[cfg(any(feature = "flutter", windows))]
+fn support_name_suffix(app_name: &str) -> &str {
+    match app_name {
+        "BetterDesk Client" | "BetterDesk Support Agent" => "",
+        name => name,
+    }
+}
+
+#[cfg(any(feature = "flutter", windows))]
 fn format_support_display_name(name: &str) -> String {
     let name = name.trim();
     let suffix = match name.split_once(' ') {
@@ -2695,6 +2702,18 @@ fn apply_custom_client_map(data: &[u8]) {
     if let Some(app_name) = data.remove("app-name") {
         if let Some(app_name) = app_name.as_str() {
             *config::APP_NAME.write().unwrap() = app_name.to_owned();
+        }
+    }
+
+    #[cfg(windows)]
+    if has_embedded_support_profile() {
+        let name = match data.get("agent-name").and_then(serde_json::Value::as_str) {
+            Some(suffix) => format_support_display_name(suffix),
+            None => format_support_display_name(support_name_suffix(&get_app_name())),
+        };
+        match crate::platform::validate_install_app_name(&name) {
+            Ok(()) => *config::APP_NAME.write().unwrap() = name,
+            Err(err) => log::error!("Invalid Windows Support installation name: {err}"),
         }
     }
 

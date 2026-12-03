@@ -73,7 +73,7 @@ def _classify_desktop(name: str) -> tuple[str, str, str] | None:
 def _classify_support(name: str) -> tuple[str, str, str] | None:
     """Return (platform, arch, kind) for Support Agent assets."""
     m = re.match(
-        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|msi|exe)$",
+        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|msi|exe|deb|dmg)$",
         name,
     )
     if not m:
@@ -86,6 +86,8 @@ def _classify_support(name: str) -> tuple[str, str, str] | None:
         "tar.gz": "portable",
         "msi": "msi",
         "exe": "exe",
+        "deb": "deb",
+        "dmg": "dmg",
     }[ext]
     return platform, arch, kind
 

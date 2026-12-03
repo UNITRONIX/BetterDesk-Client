@@ -669,7 +669,7 @@ jobs:
           done
 
       - name: Upload notarized macOS Support installer
-        if: env.MACOS_P12_BASE64 != null && env.UPLOAD_ARTIFACT == 'true' && env.BETTERDESK_SUPPORT_CONFIG_B64 != ''
+        if: env.MACOS_P12_BASE64 != null && env.UPLOAD_ARTIFACT == 'true' && (env.BETTERDESK_SUPPORT_CONFIG_B64 != '' || env.BETTERDESK_GENERIC_SUPPORT == '1')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: betterdesk-signed-macos-${{ matrix.job.arch }}

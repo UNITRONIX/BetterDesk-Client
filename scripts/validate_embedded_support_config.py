@@ -69,6 +69,10 @@ def main() -> int:
         return fail("Support payload must hide server settings")
     if "default-settings" in payload:
         return fail("Support payload must not expose default-settings")
+    if "agent-name" in payload:
+        agent_name = payload["agent-name"]
+        if not isinstance(agent_name, str) or not re.fullmatch(r"[A-Za-z0-9_ -]*", agent_name):
+            return fail("agent-name must use ASCII letters, numbers, hyphens, underscores, or spaces")
     if args.quicksupport:
         if (
             overrides.get("approve-mode") != "both"

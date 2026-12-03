@@ -69,17 +69,11 @@ jobs:
           name: rustdesk-unsigned-windows-aarch64
           path: raw/windows-aarch64
 
-      - name: Download macOS Intel
+      - name: Download macOS packages
         uses: actions/download-artifact@v4
         with:
-          name: betterdesk-unsigned-macos-x86_64
-          path: raw/macos-x86_64
-
-      - name: Download macOS ARM64
-        uses: actions/download-artifact@v4
-        with:
-          name: betterdesk-unsigned-macos-aarch64
-          path: raw/macos-aarch64
+          pattern: betterdesk-*-macos-*
+          path: raw/macos
 
       - name: Download Linux x64 package
         uses: actions/download-artifact@v4
@@ -133,14 +127,20 @@ jobs:
 
           package_macos() {
             local arch="$1"
-            local source="raw/macos-${arch}"
-            local archive
+            local source="raw/macos/betterdesk-unsigned-macos-${arch}"
+            local archive dmg
             archive="$(find "$source" -type f -name '*-app.tar.gz' -print -quit)"
-            test -n "$archive"
+            dmg="$(find "$source" -type f -name "*-${arch}.dmg" -print -quit)"
+            if [[ -d "raw/macos/betterdesk-signed-macos-${arch}" ]]; then
+              dmg="$(find "raw/macos/betterdesk-signed-macos-${arch}" -type f -name "*-${arch}.dmg" -print -quit)"
+            fi
+            test -s "$archive"
+            test -s "$dmg"
             mkdir -p "stage/macos-${arch}"
             tar -xzf "$archive" -C "stage/macos-${arch}"
             ! find "stage/macos-${arch}" \( -iname custom.txt -o -name .custom-txt-here \) -print -quit | grep -q .
             tar -C stage -czf "out/betterdesk-support-generic-macos-${arch}.tar.gz" "macos-${arch}"
+            cp "$dmg" "out/betterdesk-support-generic-macos-${arch}.dmg"
           }
 
           package_linux() {
@@ -152,6 +152,7 @@ jobs:
             dpkg-deb -x "$deb" "stage/linux-${arch}/root"
             ! find "stage/linux-${arch}" \( -iname custom.txt -o -name .custom-txt-here \) -print -quit | grep -q .
             tar -C "stage/linux-${arch}" -czf "out/betterdesk-support-generic-linux-${arch}.tar.gz" root
+            cp "$deb" "out/betterdesk-support-generic-linux-${arch}.deb"
           }
 
           package_windows x86_64
@@ -171,7 +172,7 @@ jobs:
                   name = item.name
                   parts = name.removeprefix("betterdesk-support-generic-")
                   match = re.match(
-                      r"^(windows|linux|macos)-([a-z0-9_]+?)(-install)?\.(zip|tar\.gz|msi|exe)$",
+                      r"^(windows|linux|macos)-([a-z0-9_]+?)(-install)?\.(zip|tar\.gz|msi|exe|deb|dmg)$",
                       parts,
                   )
                   if not match:
@@ -184,6 +185,8 @@ jobs:
                       "tar.gz": "portable",
                       "msi": "msi",
                       "exe": "exe",
+                      "deb": "deb",
+                      "dmg": "dmg",
                   }[ext]
                   assets.append({
                       "name": name,
@@ -255,6 +258,7 @@ jobs:
             echo "### Notes"
             echo
             echo "- Windows: **Portable EXE** and **Installer EXE**, with ZIP and MSI available for existing deployment workflows."
+            echo "- Linux: **DEB** and portable archive. macOS: **DMG** and portable app archive."
             echo "- On first run enter your BetterDesk server URL and pair with a QR code or one-time code."
             echo "- Panel path: **BetterDesk Agents → Import latest release** (requires a signed \`support-v*\` release)."
             echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
