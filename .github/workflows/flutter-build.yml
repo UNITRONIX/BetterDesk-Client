@@ -668,6 +668,14 @@ jobs:
               mv "$name" "${name%%.dmg}-${{ matrix.job.arch }}.dmg"
           done
 
+      - name: Upload notarized macOS Support installer
+        if: env.MACOS_P12_BASE64 != null && env.UPLOAD_ARTIFACT == 'true' && env.BETTERDESK_SUPPORT_CONFIG_B64 != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: betterdesk-signed-macos-${{ matrix.job.arch }}
+          path: betterdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg
+          if-no-files-found: error
+
   build-rustdesk-linux:
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
@@ -812,6 +820,9 @@ jobs:
           dockerRunArgs: |
             --volume "${PWD}:/workspace"
             --volume "/opt/artifacts:/opt/artifacts"
+            --env BETTERDESK_SUPPORT_CONFIG_B64
+            --env BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY
+            --env BETTERDESK_GENERIC_SUPPORT
           shell: /bin/bash
           install: |
             apt-get update -y

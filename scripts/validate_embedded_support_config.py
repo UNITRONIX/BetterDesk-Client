@@ -8,6 +8,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -68,11 +69,19 @@ def main() -> int:
         return fail("Support payload must hide server settings")
     if "default-settings" in payload:
         return fail("Support payload must not expose default-settings")
-    if args.quicksupport and (
-        overrides.get("approve-mode") != "click"
-        or overrides.get("allow-logon-screen-password") != "N"
-    ):
-        return fail("QuickSupport must require click approval")
+    if args.quicksupport:
+        if (
+            overrides.get("approve-mode") != "both"
+            or overrides.get("verification-method") != "use-both-passwords"
+            or overrides.get("allow-quick-support-password") != "Y"
+            or overrides.get("allow-logon-screen-password") != "N"
+        ):
+            return fail("QuickSupport must allow click approval and temporary or permanent passwords")
+        app_name = payload.get("app-name", "BetterDesk Client")
+        if not isinstance(app_name, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-](?:[A-Za-z0-9_ -]*[A-Za-z0-9_-])?", app_name
+        ):
+            return fail("Windows QuickSupport app-name must use ASCII letters, numbers, hyphens, underscores, or interior spaces")
 
     print("Embedded Support payload: valid incoming-only profile")
     return 0

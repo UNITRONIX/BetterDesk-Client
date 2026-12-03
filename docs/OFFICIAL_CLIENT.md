@@ -137,7 +137,9 @@ Fleet lock: te same pola w `override-settings` (+ opcjonalnie `hide-server-setti
 
 ### QuickSupport z profilem Twojej instancji
 
-Na Windows x64 skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz publiczne adresy ID, relay i HTTPS API oraz zawartość `id_ed25519.pub` z serwera. Narzędzia z [instrukcji buildu Windows](BUILD_DESKTOP.md) i wygenerowany Flutter bridge są wymagane. Skrypt domyślnie czyta ustawienia narzędzi z `%ProgramData%\BetterDesk\build.env`.
+Skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz w polu `agent-name` na przykład `IT Support`, aby okno miało nazwę `BetterDesk - IT Support`. Puste pole daje nazwę `BetterDesk`. Uzupełnij publiczne adresy ID, relay i HTTPS API oraz klucz publiczny z `id_ed25519.pub`.
+
+Do lokalnego buildu Windows x64 potrzebujesz narzędzi z [instrukcji buildu Windows](BUILD_DESKTOP.md) i wygenerowanego Flutter bridge. Skrypt domyślnie czyta ustawienia z `%ProgramData%\BetterDesk\build.env`.
 
 ```cmd
 python -m pip install PyNaCl -r libs/portable/requirements.txt
@@ -151,7 +153,12 @@ Skrypt tworzy parę kluczy podpisujących profil w `%LOCALAPPDATA%\BetterDesk\QS
 
 Workflow [BetterDesk embedded Support build](../.github/workflows/support-build.yml) przyjmuje podpisany profil oparty na [przykładzie Support Agent](../examples/betterdesk-support-agent.example.json). Profil zawiera publiczne adresy serwera ID, relay i API oraz klucz publiczny rendezvous. Ustaw klucz publiczny podpisujący profil w zmiennej repozytorium `BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY`. Bez tej zmiennej workflow korzysta z klucza `res/betterdesk/custom-client-signing.pub`.
 
-Do testu pobierz artefakt `betterdesk-support-configured-windows-<generation_id>`. Aby panel mógł zaimportować wydanie, podaj `release_tag` w formacie `support-qs-vX.Y.Z`, dodaj `approve-mode=click` i `allow-logon-screen-password=N` w `override-settings` przed podpisaniem profilu oraz ustaw osobny sekret `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. W obu wariantach EXE agent czyta profil z własnego binarium. Rejestracja urządzeń działa zgodnie z polityką serwera.
+Do testu pobierz artefakt `betterdesk-support-configured-windows-<generation_id>`. Aby panel mógł zaimportować wydanie, podaj `release_tag` w formacie `support-qs-vX.Y.Z`, dodaj `approve-mode=both`, `verification-method=use-both-passwords`, `allow-quick-support-password=Y` i `allow-logon-screen-password=N` w `override-settings` przed podpisaniem profilu oraz ustaw osobny sekret `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. W obu wariantach EXE agent czyta profil z własnego binarium. Rejestracja urządzeń działa zgodnie z polityką serwera.
+
+Artefakt `betterdesk-support-<generation_id>` zawiera również paczki z tym samym podpisanym profilem dla Linuksa i macOS w wersjach x86_64 i ARM64.
+
+- **Linux** Instalator `.deb` działa na Debianie i Ubuntu. Po rozpakowaniu archiwum portable uruchom `./root/usr/share/rustdesk/betterdesk` w rozpakowanym katalogu z bibliotekami i danymi.
+- **macOS** Z obrazu `.dmg` przeciągnij aplikację do `Applications`. Wersja portable to pakiet `.app` w archiwum `.tar.gz`. Workflow preferuje notaryzowany `.dmg`, gdy build ma dostęp do danych podpisywania Apple.
 
 Wydania ogólne `support-v*` mają warianty Portable EXE i Installer EXE. Przy pierwszym uruchomieniu użytkownik podaje adres BetterDeska i paruje agenta.
 

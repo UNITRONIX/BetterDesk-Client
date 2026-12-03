@@ -2464,6 +2464,44 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 const EMBEDDED_SUPPORT_CONFIG_B64: Option<&str> = option_env!("BETTERDESK_SUPPORT_CONFIG_B64");
 const GENERIC_SUPPORT_BUILD: Option<&str> = option_env!("BETTERDESK_GENERIC_SUPPORT");
 
+pub fn has_embedded_support_profile() -> bool {
+    EMBEDDED_SUPPORT_CONFIG_B64.is_some_and(|profile| !profile.trim().is_empty())
+}
+
+#[cfg(feature = "flutter")]
+pub fn get_display_app_name() -> String {
+    let app_name = get_app_name();
+    if !is_generic_support_client() && !has_embedded_support_profile() {
+        return app_name;
+    }
+
+    let settings = config::HARD_SETTINGS.read().unwrap();
+    let legacy_suffix = match app_name.as_str() {
+        "BetterDesk Client" | "BetterDesk Support Agent" => "",
+        name => name,
+    };
+    format_support_display_name(settings.get("agent-name").map_or(legacy_suffix, String::as_str))
+}
+
+#[cfg(feature = "flutter")]
+fn format_support_display_name(name: &str) -> String {
+    let name = name.trim();
+    let suffix = match name.split_once(' ') {
+        Some((base, suffix)) if base.eq_ignore_ascii_case("BetterDesk") => {
+            let suffix = suffix.trim_start();
+            suffix.strip_prefix('-').unwrap_or(suffix).trim_start()
+        }
+        _ => name,
+    };
+    let label: String = suffix.chars().filter(|ch| !ch.is_control()).take(120).collect();
+    let label = label.trim();
+    if label.is_empty() || label.eq_ignore_ascii_case("BetterDesk") {
+        "BetterDesk".to_owned()
+    } else {
+        format!("BetterDesk - {label}")
+    }
+}
+
 /// Returns true for the GitHub-built generic Support Agent. It is permanently
 /// incoming-only, but receives its server endpoints during first-run pairing.
 pub fn is_generic_support_client() -> bool {

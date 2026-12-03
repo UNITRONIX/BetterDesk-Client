@@ -521,7 +521,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           ),
                           onHover: (value) => refreshHover.value = value,
                         ).marginOnly(right: 8, top: 4),
-                      if (!bind.isDisableSettings())
+                      if (bind.isIncomingOnly() &&
+                          bind.mainGetBuildinOption(
+                                  key: 'allow-quick-support-password') ==
+                              'Y')
+                        IconButton(
+                          icon: const Icon(Icons.edit, size: 20),
+                          tooltip: translate('Set permanent password'),
+                          onPressed: () => setPasswordDialog(),
+                        )
+                      else if (!bind.isDisableSettings())
                         InkWell(
                           child: Tooltip(
                             message: translate('Change Password'),

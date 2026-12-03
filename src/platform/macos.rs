@@ -971,6 +971,11 @@ pub fn block_input(_v: bool) -> (bool, String) {
 
 pub fn is_installed() -> bool {
     if let Ok(p) = std::env::current_exe() {
+        if crate::has_embedded_support_profile()
+            && p.starts_with("/Applications/BetterDesk Client.app/Contents/MacOS")
+        {
+            return true;
+        }
         return p
             .to_str()
             .unwrap_or_default()

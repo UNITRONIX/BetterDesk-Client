@@ -37,7 +37,9 @@ def signed_profile(profile, signing_dir, env):
     if not seed.is_file() or not public_key.is_file():
         raise ValueError(f"Both signing key files must be present in {signing_dir}.")
 
-    settings["override-settings"]["approve-mode"] = "click"
+    settings["override-settings"]["approve-mode"] = "both"
+    settings["override-settings"]["verification-method"] = "use-both-passwords"
+    settings["override-settings"]["allow-quick-support-password"] = "Y"
     settings["override-settings"]["allow-logon-screen-password"] = "N"
     with tempfile.TemporaryDirectory() as temp:
         quicksupport_profile = Path(temp) / "quicksupport.json"
@@ -47,7 +49,7 @@ def signed_profile(profile, signing_dir, env):
             text=True,
         ).strip()
     subprocess.run(
-        [PYTHON, SCRIPTS / "validate_embedded_support_config.py", "--public-key", public_key],
+        [PYTHON, SCRIPTS / "validate_embedded_support_config.py", "--quicksupport", "--public-key", public_key],
         env=env,
         check=True,
     )

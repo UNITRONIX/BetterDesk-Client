@@ -44,16 +44,25 @@ fn validate_install_app_name(app_name: &str) -> ResultType<()> {
     let valid_first =
         first.is_ascii_alphanumeric() || first == b'_' || (cfg!(windows) && first == b'-');
     if !valid_first
-        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        || (cfg!(windows) && app_name.ends_with(' '))
+        || !bytes.all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || byte == b'-'
+                || byte == b'_'
+                || (cfg!(windows) && byte == b' ')
+        })
     {
         let valid_prefix = if cfg!(windows) {
             "a letter, number, underscore, or hyphen"
         } else {
             "a letter, number, or underscore"
         };
-        hbb_common::bail!(
-            "Application name must start with {valid_prefix} and contain only letters, numbers, hyphens, and underscores."
-        );
+        let allowed = if cfg!(windows) {
+            "letters, numbers, hyphens, underscores, and interior spaces"
+        } else {
+            "letters, numbers, hyphens, and underscores"
+        };
+        hbb_common::bail!("Application name must start with {valid_prefix} and contain only {allowed}.");
     }
     Ok(())
 }
@@ -252,14 +261,18 @@ mod tests {
         ] {
             assert!(validate_install_app_name(app_name).is_ok(), "{app_name}");
         }
-        for app_name in ["", "Rust.Desk", "Rust Desk", "RüstDesk", "RustDesk;touch"] {
+        for app_name in ["", "Rust.Desk", " RustDesk", "RustDesk ", "RüstDesk", "RustDesk;touch"] {
             assert!(validate_install_app_name(app_name).is_err(), "{app_name}");
         }
 
         #[cfg(windows)]
         assert!(validate_install_app_name("-RustDesk").is_ok());
+        #[cfg(windows)]
+        assert!(validate_install_app_name("Rust Desk").is_ok());
         #[cfg(target_os = "macos")]
         assert!(validate_install_app_name("-RustDesk").is_err());
+        #[cfg(target_os = "macos")]
+        assert!(validate_install_app_name("Rust Desk").is_err());
     }
 
     #[test]

@@ -135,7 +135,7 @@ jobs:
       - name: Download macOS builds
         uses: actions/download-artifact@v4
         with:
-          pattern: betterdesk-unsigned-macos-*
+          pattern: betterdesk-*-macos-*
           path: raw/macos
           merge-multiple: false
 
@@ -158,8 +158,10 @@ jobs:
         env:
           GENERATION_ID: ${{ inputs.generation_id }}
           CLIENT_COMMIT: ${{ inputs.client_commit }}
+          SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
         run: |
           set -euo pipefail
+          test -n "$SUPPORT_CONFIG_B64"
           mkdir -p out
 
           for arch in x86_64 aarch64; do
@@ -176,45 +178,72 @@ jobs:
 
           for arch in x86_64 aarch64; do
             archive="$(find "raw/macos" -type f -name "*-${arch}-app.tar.gz" -print -quit)"
-            test -n "${archive}"
+            dmg="$(find "raw/macos/betterdesk-unsigned-macos-${arch}" -type f -name "*-${arch}.dmg" -print -quit)"
+            if [[ -d "raw/macos/betterdesk-signed-macos-${arch}" ]]; then
+              dmg="$(find "raw/macos/betterdesk-signed-macos-${arch}" -type f -name "*-${arch}.dmg" -print -quit)"
+            fi
+            test -s "${archive}"
+            test -s "${dmg}"
             mkdir -p "stage/macos-${arch}"
             tar -xzf "${archive}" -C "stage/macos-${arch}"
+            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/macos-${arch}/BetterDesk Client.app/Contents/Frameworks/liblibrustdesk.dylib"; then
+              echo "Signed profile missing from macOS ${arch} binary" >&2
+              exit 1
+            fi
             if find "stage/macos-${arch}" -iname custom.txt -o -name .custom-txt-here | grep -q .; then
               echo "External config found in macOS artifact" >&2
               exit 1
             fi
             tar -C stage -czf "out/betterdesk-support-${GENERATION_ID}-macos-${arch}.tar.gz" "macos-${arch}"
+            cp "${dmg}" "out/betterdesk-support-${GENERATION_ID}-macos-${arch}.dmg"
           done
 
           for arch in x86_64 aarch64; do
             deb="$(find "raw/linux-${arch}" -type f -name '*.deb' -print -quit)"
-            test -n "${deb}"
+            test -s "${deb}"
             mkdir -p "stage/linux-${arch}/root"
             dpkg-deb -x "${deb}" "stage/linux-${arch}/root"
+            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/linux-${arch}/root/usr/share/rustdesk/lib/librustdesk.so"; then
+              echo "Signed profile missing from Linux ${arch} binary" >&2
+              exit 1
+            fi
             if find "stage/linux-${arch}" -iname custom.txt -o -name .custom-txt-here | grep -q .; then
               echo "External config found in Linux artifact" >&2
               exit 1
             fi
             tar -C "stage/linux-${arch}" -czf "out/betterdesk-support-${GENERATION_ID}-linux-${arch}.tar.gz" root
+            cp "${deb}" "out/betterdesk-support-${GENERATION_ID}-linux-${arch}.deb"
           done
 
           python3 - <<'PY'
-          import hashlib, json, os
+          import hashlib, json, os, re
           from pathlib import Path
 
           root = Path("out")
+          generation_id = os.environ["GENERATION_ID"]
+          prefix = f"betterdesk-support-{generation_id}-"
           assets = []
           for item in sorted(root.iterdir()):
               if item.is_file():
+                  match = re.fullmatch(
+                      r"(windows|macos|linux)-(x86_64|aarch64)\.(zip|tar\.gz|deb|dmg)",
+                      item.name.removeprefix(prefix),
+                  )
+                  if not item.name.startswith(prefix) or match is None:
+                      raise SystemExit(f"Unexpected Support artifact {item.name}")
+                  platform, arch, extension = match.groups()
                   assets.append({
                       "name": item.name,
+                      "platform": platform,
+                      "arch": arch,
+                      "format": "portable" if extension in ("zip", "tar.gz") else extension,
                       "sha256": hashlib.sha256(item.read_bytes()).hexdigest(),
                       "size": item.stat().st_size,
                   })
           manifest = {
               "schema_version": 1,
               "sku": "betterdesk-support",
-              "generation_id": os.environ["GENERATION_ID"],
+              "generation_id": generation_id,
               "client_commit": os.environ["CLIENT_COMMIT"],
               "assets": assets,
               "external_config": False,
