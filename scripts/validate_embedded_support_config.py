@@ -18,9 +18,19 @@ def fail(message: str) -> int:
     return 1
 
 
+def support_package_name(name: str) -> str:
+    name = name.strip()
+    prefix, separator, suffix = name.partition(" ")
+    if separator and prefix.lower() == "betterdesk":
+        name = suffix.lstrip().removeprefix("-").lstrip()
+    label = name[:120].strip()
+    return f"BetterDesk - {label}" if label and label.lower() != "betterdesk" else "BetterDesk"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quicksupport", action="store_true")
+    parser.add_argument("--print-package-name", action="store_true")
     parser.add_argument("--payload", default="", help="Signed base64 payload")
     parser.add_argument(
         "--public-key",
@@ -87,7 +97,10 @@ def main() -> int:
         ):
             return fail("Windows QuickSupport app-name must use ASCII letters, numbers, hyphens, underscores, or interior spaces")
 
-    print("Embedded Support payload: valid incoming-only profile")
+    if args.print_package_name:
+        print(support_package_name(payload["agent-name"]) if "agent-name" in payload else "")
+    else:
+        print("Embedded Support payload: valid incoming-only profile")
     return 0
 
 

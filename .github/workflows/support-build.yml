@@ -32,6 +32,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-22.04
+    outputs:
+      package-name: ${{ steps.profile.outputs.package-name }}
     env:
       BETTERDESK_SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
       PROFILE_PUBLIC_KEY: ${{ vars.BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY }}
@@ -42,6 +44,7 @@ jobs:
         with:
           ref: ${{ inputs.client_commit }}
       - name: Validate incoming-only payload
+        id: profile
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check PyNaCl
@@ -55,7 +58,8 @@ jobs:
             test "$CLIENT_COMMIT" = "$GITHUB_SHA"
             args+=(--quicksupport)
           fi
-          python3 scripts/validate_embedded_support_config.py "${args[@]}"
+          package_name="$(python3 scripts/validate_embedded_support_config.py --print-package-name "${args[@]}")"
+          printf 'package-name=%s\n' "$package_name" >> "$GITHUB_OUTPUT"
 
   build:
     needs: validate
@@ -64,6 +68,7 @@ jobs:
       upload-artifact: true
       upload-tag: support-${{ inputs.generation_id }}
       support-config-b64: ${{ inputs.config_b64 }}
+      support-package-name: ${{ needs.validate.outputs.package-name }}
       source-ref: ${{ inputs.client_commit }}
     secrets: inherit
 
@@ -127,7 +132,7 @@ jobs:
             --notes "Windows Portable and Installer EXEs configured for this BetterDesk instance."
 
   package:
-    needs: build
+    needs: [validate, build]
     runs-on: ubuntu-22.04
     steps:
       - name: Download Windows builds
@@ -171,6 +176,7 @@ jobs:
           GENERATION_ID: ${{ inputs.generation_id }}
           CLIENT_COMMIT: ${{ inputs.client_commit }}
           SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
+          SUPPORT_PACKAGE_NAME: ${{ needs.validate.outputs.package-name }}
         run: |
           set -euo pipefail
           test -n "$SUPPORT_CONFIG_B64"
@@ -187,8 +193,11 @@ jobs:
             fi
             (cd stage && zip -qr "../out/betterdesk-support-${GENERATION_ID}-windows-${arch}.zip" "windows-${arch}")
             setup="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}-install.exe" -print -quit)"
+            portable="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}.exe" -print -quit)"
             test -s "$setup"
+            test -s "$portable"
             cp "$setup" "out/betterdesk-support-${GENERATION_ID}-windows-${arch}-install.exe"
+            cp "$portable" "out/betterdesk-support-${GENERATION_ID}-windows-${arch}.exe"
           done
 
           for arch in x86_64 aarch64; do
@@ -201,7 +210,7 @@ jobs:
             test -s "${dmg}"
             mkdir -p "stage/macos-${arch}"
             tar -xzf "${archive}" -C "stage/macos-${arch}"
-            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/macos-${arch}/BetterDesk Client.app/Contents/Frameworks/liblibrustdesk.dylib"; then
+            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/macos-${arch}/${SUPPORT_PACKAGE_NAME:-BetterDesk Client}.app/Contents/Frameworks/liblibrustdesk.dylib"; then
               echo "Signed profile missing from macOS ${arch} binary" >&2
               exit 1
             fi
@@ -247,7 +256,7 @@ jobs:
                   if not item.name.startswith(prefix) or match is None:
                       raise SystemExit(f"Unexpected Support artifact {item.name}")
                   platform, arch, setup, extension = match.groups()
-                  if (extension == "exe" or setup) and (platform != "windows" or not setup or extension != "exe"):
+                  if (extension == "exe" and platform != "windows") or (setup and extension != "exe"):
                       raise SystemExit(f"Unexpected Windows installer {item.name}")
                   package_format = "setup-exe" if setup else ("portable" if extension in ("zip", "tar.gz") else extension)
                   assets.append({
