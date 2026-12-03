@@ -1,4 +1,5 @@
 name: BetterDesk embedded Support build
+run-name: BetterDesk Support ${{ inputs.generation_id }}
 
 on:
   workflow_dispatch:
@@ -14,6 +15,10 @@ on:
       client_commit:
         description: "Expected BetterDesk-Client commit"
         required: true
+        type: string
+      targets_json:
+        description: "Requested console build targets"
+        required: false
         type: string
       release_tag:
         description: "Optional configured Windows release tag (support-qs-vX.Y.Z)"
@@ -132,6 +137,13 @@ jobs:
           path: raw/windows
           merge-multiple: false
 
+      - name: Download Windows installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: betterdesk-windows-installers-*
+          path: raw/windows-installers
+          merge-multiple: true
+
       - name: Download macOS builds
         uses: actions/download-artifact@v4
         with:
@@ -174,6 +186,9 @@ jobs:
               exit 1
             fi
             (cd stage && zip -qr "../out/betterdesk-support-${GENERATION_ID}-windows-${arch}.zip" "windows-${arch}")
+            setup="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}-install.exe" -print -quit)"
+            test -s "$setup"
+            cp "$setup" "out/betterdesk-support-${GENERATION_ID}-windows-${arch}-install.exe"
           done
 
           for arch in x86_64 aarch64; do
@@ -226,17 +241,20 @@ jobs:
           for item in sorted(root.iterdir()):
               if item.is_file():
                   match = re.fullmatch(
-                      r"(windows|macos|linux)-(x86_64|aarch64)\.(zip|tar\.gz|deb|dmg)",
+                      r"(windows|macos|linux)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|deb|dmg|exe)",
                       item.name.removeprefix(prefix),
                   )
                   if not item.name.startswith(prefix) or match is None:
                       raise SystemExit(f"Unexpected Support artifact {item.name}")
-                  platform, arch, extension = match.groups()
+                  platform, arch, setup, extension = match.groups()
+                  if (extension == "exe" or setup) and (platform != "windows" or not setup or extension != "exe"):
+                      raise SystemExit(f"Unexpected Windows installer {item.name}")
+                  package_format = "setup-exe" if setup else ("portable" if extension in ("zip", "tar.gz") else extension)
                   assets.append({
                       "name": item.name,
                       "platform": platform,
                       "arch": arch,
-                      "format": "portable" if extension in ("zip", "tar.gz") else extension,
+                      "format": package_format,
                       "sha256": hashlib.sha256(item.read_bytes()).hexdigest(),
                       "size": item.stat().st_size,
                   })
