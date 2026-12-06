@@ -77,6 +77,17 @@ class _PeerCardState extends State<_PeerCard>
           }
         },
         onLongPress: () => peerTabModel.select(peer),
+        onSecondaryTapDown: (isDesktop || isWebDesktop)
+            ? (details) {
+                final x = details.globalPosition.dx;
+                final y = details.globalPosition.dy;
+                _menuPos = RelativeRect.fromLTRB(x, y, x, y);
+              }
+            : null,
+        onSecondaryTap: (isDesktop || isWebDesktop) &&
+                !peerTabModel.multiSelectionMode
+            ? () => _showPeerMenu(peer.id)
+            : null,
         child: child);
   }
 

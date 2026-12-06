@@ -841,5 +841,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Connect with a code first", ""),
         ("Enter the server address, for example desk.example.com or 192.168.1.10", ""),
         ("The server did not respond in time. Check the address and try again.", ""),
+        ("Default FPS", ""),
     ].iter().cloned().collect();
 }

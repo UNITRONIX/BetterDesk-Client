@@ -2251,6 +2251,7 @@ class _DisplayState extends State<_Display> {
       viewStyle(context),
       scrollStyle(context),
       imageQuality(context),
+      fpsMode(context),
       codec(context),
       if (isDesktop) trackpadSpeed(context),
       if (!isWeb) privacyModeImpl(context),
@@ -2361,6 +2362,43 @@ class _DisplayState extends State<_Display> {
         offstage: groupValue != kRemoteImageQualityCustom,
         child: customImageQualitySetting(),
       )
+    ]);
+  }
+
+  Widget fpsMode(BuildContext context) {
+    onChanged(String value) async {
+      await bind.mainSetUserDefaultOption(key: kOptionFpsMode, value: value);
+      // Keep custom-fps aligned with set_fps_mode() for new sessions.
+      final fps = value == kFpsMode30 ? '30' : '60';
+      await bind.mainSetUserDefaultOption(key: 'custom-fps', value: fps);
+      setState(() {});
+    }
+
+    final isOptFixed = isOptionFixed(kOptionFpsMode);
+    var groupValue = bind.mainGetUserDefaultOption(key: kOptionFpsMode);
+    if (![kFpsMode30, kFpsMode60, kFpsModeAdaptive].contains(groupValue)) {
+      final customFps =
+          int.tryParse(bind.mainGetUserDefaultOption(key: 'custom-fps'));
+      groupValue = customFps != null && customFps >= 60
+          ? kFpsMode60
+          : kFpsMode30;
+    }
+    return _Card(title: 'Default FPS', children: [
+      _Radio(context,
+          value: kFpsMode30,
+          groupValue: groupValue,
+          label: '30 FPS',
+          onChanged: isOptFixed ? null : onChanged),
+      _Radio(context,
+          value: kFpsMode60,
+          groupValue: groupValue,
+          label: '60 FPS',
+          onChanged: isOptFixed ? null : onChanged),
+      _Radio(context,
+          value: kFpsModeAdaptive,
+          groupValue: groupValue,
+          label: 'Adaptive bitrate',
+          onChanged: isOptFixed ? null : onChanged),
     ]);
   }
 
