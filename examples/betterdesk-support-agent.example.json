@@ -1,11 +1,12 @@
 {
   "agent-name": "",
   "conn-type": "incoming",
+  "betterdesk-instance-enrollment": "Y",
   "disable-settings": "Y",
   "override-settings": {
     "custom-rendezvous-server": "desk.example.com",
     "relay-server": "desk.example.com",
-    "api-server": "http://desk.example.com:21114",
+    "api-server": "https://desk.example.com",
     "key": "REPLACE_WITH_id_ed25519.pub_CONTENTS",
     "hide-server-settings": "Y",
     "hide-help-cards": "Y",

@@ -1209,6 +1209,9 @@ pub fn get_api_server(api: String, custom: String) -> String {
     if Config::no_register_device() {
         return "".to_owned();
     }
+    if crate::hbbs_http::betterdesk::uses_instance_enrollment() {
+        return api.trim_end_matches('/').to_owned();
+    }
     let mut res = get_api_server_(api, custom);
     if res.ends_with('/') {
         res.pop();

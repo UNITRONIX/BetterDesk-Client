@@ -219,6 +219,8 @@ Z bake-in `api-server` (oba SKU):
 - Branding: `GET /api/branding` (~60 s) — panel **Main → Client Branding**
 - Enrollment: `POST /api/devices/register` z `device_type=betterdesk-desktop` (legacy) + `product_sku` / `conn_mode` / `tags` (managed → kolejka akceptacji; open → od razu)
 
+Dla QS i instalatora przypisanego do instancji profil Generatora zawiera `betterdesk-instance-enrollment: Y`, adres API HTTPS i publiczny klucz serwera. Ustaw tryb rejestracji `managed`, aby operator zatwierdzał nowe urządzenia. Agent podpisuje zgłoszenie lokalnym kluczem instalacji, a serwer sprawdza powiązanie podpisu z własną instancją. Po akceptacji agent weryfikuje podpis serwera i zapisuje indywidualny token powiązany z adresem API, kluczem serwera i tożsamością urządzenia. Ta ścieżka wymaga aktualizacji serwera i wygenerowania nowych paczek z aktualnym klientem. Paczki ogólne pobierane z wydania wymagają osobnej konfiguracji instancji.
+
 ### CI: czyste klienty + szablony Generatora
 
 Jedyny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **tylko desktop**).
