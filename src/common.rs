@@ -1122,6 +1122,20 @@ pub fn get_app_name() -> String {
 }
 
 /// Executable / process stem (`betterdesk`), not the display name.
+#[cfg(windows)]
+pub fn get_install_app_name() -> String {
+    install_app_name_from_display(&get_app_name())
+}
+
+#[cfg(windows)]
+pub(crate) fn install_app_name_from_display(display: &str) -> String {
+    display
+        .split(' ')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 #[inline]
 pub fn get_exe_name() -> String {
     hbb_common::config::EXE_NAME.to_owned()
@@ -2711,7 +2725,7 @@ fn apply_custom_client_map(data: &[u8]) {
             Some(suffix) => format_support_display_name(suffix),
             None => format_support_display_name(support_name_suffix(&get_app_name())),
         };
-        match crate::platform::validate_install_app_name(&name) {
+        match crate::platform::validate_install_app_name(&install_app_name_from_display(&name)) {
             Ok(()) => *config::APP_NAME.write().unwrap() = name,
             Err(err) => log::error!("Invalid Windows Support installation name: {err}"),
         }

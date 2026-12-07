@@ -48,6 +48,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check PyNaCl
+          if [[ "$CLIENT_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "Client source changed; synchronize the console builder and dispatch again." >&2
+            exit 1
+          fi
           args=()
           if [[ -n "$PROFILE_PUBLIC_KEY" ]]; then
             printf '%s\n' "$PROFILE_PUBLIC_KEY" > "$RUNNER_TEMP/support-profile.pub"
@@ -55,7 +59,6 @@ jobs:
           fi
           if [[ -n "$RELEASE_TAG" ]]; then
             [[ "$RELEASE_TAG" =~ ^support-qs-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            test "$CLIENT_COMMIT" = "$GITHUB_SHA"
             args+=(--quicksupport)
           fi
           package_name="$(python3 scripts/validate_embedded_support_config.py --print-package-name "${args[@]}")"

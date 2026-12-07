@@ -27,6 +27,7 @@ const INSTALL_HANDOFF_HASH_MISMATCH_EXIT_CODE: u32 = 0x5253_0004;
 const BATCH_CODE_PAGE_FAILURE_EXIT_CODE: u32 = 0x5253_0005;
 const BATCH_OUTPUT_DIRECTORY_EXISTS_EXIT_CODE: u32 = 0x5253_0006;
 const BATCH_OUTPUT_DIRECTORY_CREATE_FAILURE_EXIT_CODE: u32 = 0x5253_0007;
+pub(super) const BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE: u32 = 0x5253_000D;
 const SHA256_HASH_LENGTH: usize = 32;
 
 type BatchHash = [u8; SHA256_HASH_LENGTH];
@@ -142,7 +143,11 @@ fn verified_install_parameters(script: &InstallCommandScript) -> ResultType<Stri
 }
 
 pub(super) fn run_cmds(cmds: String, show: bool, tip: &str) -> ResultType<()> {
-    validate_install_app_name(&crate::get_app_name())?;
+    let app_name = crate::get_app_name();
+    if app_name.trim_matches(' ') != app_name {
+        bail!("Application name cannot start or end with a space");
+    }
+    validate_install_app_name(&crate::install_app_name_from_display(&app_name))?;
     let script = write_install_script(cmds)?;
     let cmd_path = get_system_executable(CMD_RELATIVE_PATH)?;
     let parameters = verified_install_parameters(&script)?;
@@ -168,6 +173,7 @@ fn elevated_install_failure_reason(exit_code: u32) -> &'static str {
             "failed to create the installer output directory"
         }
         BATCH_SHORTCUT_DECODE_FAILURE_EXIT_CODE => "failed to decode an embedded shortcut",
+        BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE => "the installed executable differs from the source",
         _ => "installer command failed",
     }
 }
