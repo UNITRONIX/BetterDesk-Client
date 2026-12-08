@@ -108,7 +108,7 @@ pub use acl::{
     set_path_permission_for_portable_service_shmem_file,
     validate_path_for_portable_service_shmem_dir,
 };
-use installer_handoff::run_cmds;
+use installer_handoff::{run_cmds, BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE};
 use installer_shell::{
     embedded_shortcut_commands, embedded_tray_shortcut_commands, escape_nested_cmd_ampersands,
     shortcut_bytes, validate_install_value,
@@ -658,7 +658,7 @@ extern "system" {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
+async fn run_service(arguments: Vec<OsString>) -> ResultType<()> {
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         log::info!("Got service control event: {:?}", control_event);
         match control_event {
@@ -1310,23 +1310,36 @@ fn get_subkey(name: &str, wow: bool) -> String {
 
 fn get_valid_subkey() -> String {
     let app_name = crate::get_app_name();
+    let install_name = crate::get_install_app_name();
     let subkey = format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}");
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
     }
-    let subkey = get_subkey(IS1, false);
-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
-        return subkey;
+    if !crate::has_embedded_support_profile() {
+        let subkey = get_subkey(IS1, false);
+        if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+            return subkey;
+        }
+        let subkey = get_subkey(IS1, true);
+        if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+            return subkey;
+        }
     }
-    let subkey = get_subkey(IS1, true);
-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
-        return subkey;
+    for wow in [false, true] {
+        let subkey = get_subkey(&install_name, wow);
+        if !get_reg_of(&subkey, "InstallLocation").is_empty() {
+            return subkey;
+        }
     }
     let subkey = get_subkey(&app_name, true);
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
     }
-    return get_subkey(&app_name, false);
+    let legacy = get_subkey(&app_name, false);
+    if !get_reg_of(&legacy, "InstallLocation").is_empty() {
+        return legacy;
+    }
+    get_subkey(&install_name, false)
 }
 
 // Return install options other than InstallLocation.
@@ -1381,12 +1394,7 @@ pub fn get_install_option(name: &str) -> Option<String> {
 pub fn get_silent_install_options(printer_override: Option<bool>) -> &'static str {
     let install_printer = match printer_override {
         Some(override_value) => override_value,
-        None => install_option_subkeys()
-            .iter()
-            .filter_map(|subkey| get_reg_of_hkcr(subkey, REG_NAME_INSTALL_PRINTER))
-            .next()
-            .as_deref()
-            == Some("1"),
+        None => get_install_option(REG_NAME_INSTALL_PRINTER).as_deref() == Some("1"),
     };
     if install_printer && is_win_10_or_greater() {
         "desktopicon startmenu printer"
@@ -1409,7 +1417,7 @@ pub fn get_install_info() -> (String, String, String, String) {
 }
 
 fn get_default_install_info() -> (String, String, String, String) {
-    get_install_info_with_subkey(get_subkey(&crate::get_app_name(), false))
+    get_install_info_with_subkey(get_subkey(&crate::get_install_app_name(), false))
 }
 
 fn get_default_install_path() -> String {
@@ -1565,42 +1573,42 @@ fn get_after_install(
 
     let desktop_shortcuts = reg_value_desktop_shortcuts
         .map(|v| {
-            format!("reg add HKEY_CLASSES_ROOT\\.{ext} /f /v {REG_NAME_INSTALL_DESKTOPSHORTCUTS} /t REG_SZ /d \"{v}\"")
+            format!("reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {REG_NAME_INSTALL_DESKTOPSHORTCUTS} /t REG_SZ /d \"{v}\"")
         })
         .unwrap_or_default();
     let start_menu_shortcuts = reg_value_start_menu_shortcuts
         .map(|v| {
             format!(
-                "reg add HKEY_CLASSES_ROOT\\.{ext} /f /v {REG_NAME_INSTALL_STARTMENUSHORTCUTS} /t REG_SZ /d \"{v}\""
+                "reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {REG_NAME_INSTALL_STARTMENUSHORTCUTS} /t REG_SZ /d \"{v}\""
             )
         })
         .unwrap_or_default();
     let reg_printer = reg_value_printer
         .map(|v| {
             format!(
-                "reg add HKEY_CLASSES_ROOT\\.{ext} /f /v {REG_NAME_INSTALL_PRINTER} /t REG_SZ /d \"{v}\""
+                "reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {REG_NAME_INSTALL_PRINTER} /t REG_SZ /d \"{v}\""
             )
         })
         .unwrap_or_default();
 
     format!("
     chcp 65001
-    reg add HKEY_CLASSES_ROOT\\.{ext} /f
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f
     {desktop_shortcuts}
     {start_menu_shortcuts}
     {reg_printer}
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\DefaultIcon /f
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\DefaultIcon /f /ve /t REG_SZ  /d \"\\\"{nested_exe}\\\",0\"
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\shell /f
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\shell\\open /f
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\shell\\open\\command /f
-    reg add HKEY_CLASSES_ROOT\\.{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" --play \\\"%%1\\\"\"
-    reg add HKEY_CLASSES_ROOT\\{ext} /f
-    reg add HKEY_CLASSES_ROOT\\{ext} /f /v \"URL Protocol\" /t REG_SZ /d \"\"
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell /f
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open /f
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" \\\"%%1\\\"\"
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\DefaultIcon\" /f
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\DefaultIcon\" /f /ve /t REG_SZ  /d \"\\\"{nested_exe}\\\",0\"
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\shell\" /f
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\shell\\open\" /f
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\shell\\open\\command\" /f
+    reg add \"HKEY_CLASSES_ROOT\\.{ext}\\shell\\open\\command\" /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" --play \\\"%%1\\\"\"
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\" /f
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\" /f /v \"URL Protocol\" /t REG_SZ /d \"\"
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\\shell\" /f
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\\shell\\open\" /f
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command\" /f
+    reg add \"HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command\" /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" \\\"%%1\\\"\"
     reg add HKEY_CLASSES_ROOT\\{uri_scheme} /f
     reg add HKEY_CLASSES_ROOT\\{uri_scheme} /f /v \"URL Protocol\" /t REG_SZ /d \"\"
     reg add HKEY_CLASSES_ROOT\\{uri_scheme}\\shell /f
@@ -1626,12 +1634,17 @@ fn get_after_install(
 
 pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> ResultType<()> {
     // MSI and EXE installations use different registry layouts, so MSI-to-EXE upgrades are not supported.
-    let (installed_subkey, _, _, _) = get_install_info();
-    if get_windows_installer_state(&installed_subkey)? == Some(true) {
+    let (installed_subkey, installed_path, _, _) = get_install_info();
+    let installer_state = get_windows_installer_state(&installed_subkey)?;
+    if installer_state == Some(true) {
         bail!("Cannot install the EXE package over an existing MSI installation");
     }
     let uninstall_str = get_uninstall(false, false)?;
-    let mut path = path.trim_end_matches('\\').to_owned();
+    let mut path = if path.is_empty() && installer_state == Some(false) {
+        installed_path
+    } else {
+        path.trim_end_matches('\\').to_owned()
+    };
     let (subkey, _path, start_menu, exe) = get_default_install_info();
     let mut exe = exe;
     if path.is_empty() {
@@ -1733,6 +1746,8 @@ if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} 
         "
     );
     let src_exe = cur_exe.clone();
+    let fc_path = installer_shell::get_system_executable("fc.exe")?;
+    let fc = installer_shell::path_for_cmd_environment(&fc_path)?;
 
     // potential bug here: if run_cmd cancelled, but config file is changed.
     if let Some(lic) = get_license() {
@@ -1769,20 +1784,22 @@ copy /Y \"{tmp_path}\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsoft\\Windows\
 chcp 65001
 md \"{path}\"
 {copy_exe}
-reg add {subkey} /f
-reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
-reg add {subkey} /f /v DisplayName /t REG_SZ /d \"{app_name}\"
-reg add {subkey} /f /v DisplayVersion /t REG_SZ /d \"{version}\"
-reg add {subkey} /f /v Version /t REG_SZ /d \"{version}\"
-reg add {subkey} /f /v BuildDate /t REG_SZ /d \"{build_date}\"
-reg add {subkey} /f /v InstallLocation /t REG_SZ /d \"{path}\"
-reg add {subkey} /f /v Publisher /t REG_SZ /d \"{app_name}\"
-reg add {subkey} /f /v VersionMajor /t REG_DWORD /d {version_major}
-reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
-reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
-reg add {subkey} /f /v UninstallString /t REG_SZ /d \"\\\"{nested_exe}\\\" --uninstall\"
-reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
-reg add {subkey} /f /v WindowsInstaller /t REG_DWORD /d 0
+{rename_exe}
+\"{fc}\" /B \"{src_exe}\" \"{exe}\" >nul || exit /b {BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE}
+reg add \"{subkey}\" /f
+reg add \"{subkey}\" /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
+reg add \"{subkey}\" /f /v DisplayName /t REG_SZ /d \"{app_name}\"
+reg add \"{subkey}\" /f /v DisplayVersion /t REG_SZ /d \"{version}\"
+reg add \"{subkey}\" /f /v Version /t REG_SZ /d \"{version}\"
+reg add \"{subkey}\" /f /v BuildDate /t REG_SZ /d \"{build_date}\"
+reg add \"{subkey}\" /f /v InstallLocation /t REG_SZ /d \"{path}\" || exit /b 1
+reg add \"{subkey}\" /f /v Publisher /t REG_SZ /d \"{app_name}\"
+reg add \"{subkey}\" /f /v VersionMajor /t REG_DWORD /d {version_major}
+reg add \"{subkey}\" /f /v VersionMinor /t REG_DWORD /d {version_minor}
+reg add \"{subkey}\" /f /v VersionBuild /t REG_DWORD /d {version_build}
+reg add \"{subkey}\" /f /v UninstallString /t REG_SZ /d \"\\\"{nested_exe}\\\" --uninstall\"
+reg add \"{subkey}\" /f /v EstimatedSize /t REG_DWORD /d {size}
+reg add \"{subkey}\" /f /v WindowsInstaller /t REG_DWORD /d 0 || exit /b 1
 {mk_shortcut_commands}
 {uninstall_shortcut_commands}
 {tray_shortcuts}
@@ -1807,9 +1824,15 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         sleep = if debug { "timeout 300" } else { "" },
         dels = if debug { "" } else { &dels },
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        rename_exe = rename_exe_cmd(&src_exe, &path)?,
         import_config = get_import_config(&exe),
     );
     run_cmds(cmds, debug, "install")?;
+    if get_windows_installer_state(&subkey)? != Some(false)
+        || get_reg_of(&subkey, "InstallLocation") != path
+    {
+        bail!("The uninstall registration does not match the installation");
+    }
     run_after_run_cmds(silent);
     Ok(())
 }
@@ -1831,6 +1854,7 @@ fn get_before_uninstall(kill_self: bool) -> String {
     let app_name = crate::get_app_name();
     let service_name = crate::get_install_app_name();
     let exe_name = crate::get_exe_name();
+    let legacy_service = legacy_service_cleanup(&app_name, &service_name);
     let ext = service_name.to_lowercase();
     let filter = if kill_self {
         "".to_string()
@@ -1840,7 +1864,7 @@ fn get_before_uninstall(kill_self: bool) -> String {
     format!(
         "
     chcp 65001
-    sc stop {service_name}
+    {legacy_service}sc stop {service_name}
     sc delete {service_name}
     taskkill /F /IM {broker_exe}
     taskkill /F /IM {exe_name}.exe{filter}
@@ -1944,7 +1968,7 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     {before_uninstall}
     {uninstall_printer_cmd}
     {uninstall_cert_cmd}
-    reg delete {subkey} /f
+    reg delete \"{subkey}\" /f
     {uninstall_amyuni_idd}
     if exist \"{path}\" rd /s /q \"{path}\"
     if exist \"{start_menu}\" rd /s /q \"{start_menu}\"
@@ -2200,6 +2224,9 @@ pub fn prepare_custom_client_update() -> ResultType<bool> {
 }
 
 pub fn get_license_from_exe_name() -> ResultType<CustomServer> {
+    if crate::hbbs_http::betterdesk::uses_instance_enrollment() {
+        bail!("Instance-bound Support Agent uses its signed profile");
+    }
     let mut exe = std::env::current_exe()?.to_str().unwrap_or("").to_owned();
     // if defined portable appname entry, replace original executable name with it.
     if let Ok(portable_exe) = std::env::var(PORTABLE_APPNAME_RUNTIME_ENV_KEY) {
@@ -2220,7 +2247,7 @@ pub fn update_install_option(k: &str, v: &str) -> ResultType<()> {
     }
     let ext = crate::get_install_app_name().to_lowercase();
     let cmds =
-        format!("chcp 65001 && reg add HKEY_CLASSES_ROOT\\.{ext} /f /v {k} /t REG_SZ /d \"{v}\"");
+        format!("chcp 65001 && reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {k} /t REG_SZ /d \"{v}\"");
     run_cmds(cmds, false, "update_install_option")?;
     Ok(())
 }
@@ -3383,17 +3410,18 @@ pub fn uninstall_service(show_new_window: bool, _: bool) -> bool {
     log::info!("Uninstalling service...");
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     Config::set_option("stop-service".into(), "Y".into());
+    let app_name = crate::get_app_name();
+    let service_name = crate::get_install_app_name();
+    let legacy_service = legacy_service_cleanup(&app_name, &service_name);
     let cmds = format!(
         "
     chcp 65001
-    sc stop {service_name}
+    {legacy_service}sc stop {service_name}
     sc delete {service_name}
     if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\"
     taskkill /F /IM {broker_exe}
     taskkill /F /IM {exe_name}.exe{filter}
     ",
-        app_name = crate::get_app_name(),
-        service_name = crate::get_install_app_name(),
         exe_name = crate::get_exe_name(),
         broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
     );
@@ -3576,20 +3604,20 @@ pub fn update_me(debug: bool) -> ResultType<()> {
             "".to_string()
         } else {
             format!(
-                "reg add {} /f /v DisplayIcon /t REG_SZ /d \"{}\"",
+                "reg add \"{}\" /f /v DisplayIcon /t REG_SZ /d \"{}\"",
                 subkey, display_icon
             )
         };
         format!(
             "
 {reg_display_icon}
-reg add {subkey} /f /v DisplayVersion /t REG_SZ /d \"{version}\"
-reg add {subkey} /f /v Version /t REG_SZ /d \"{version}\"
-reg add {subkey} /f /v BuildDate /t REG_SZ /d \"{build_date}\"
-reg add {subkey} /f /v VersionMajor /t REG_DWORD /d {version_major}
-reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
-reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
-reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
+reg add \"{subkey}\" /f /v DisplayVersion /t REG_SZ /d \"{version}\"
+reg add \"{subkey}\" /f /v Version /t REG_SZ /d \"{version}\"
+reg add \"{subkey}\" /f /v BuildDate /t REG_SZ /d \"{build_date}\"
+reg add \"{subkey}\" /f /v VersionMajor /t REG_DWORD /d {version_major}
+reg add \"{subkey}\" /f /v VersionMinor /t REG_DWORD /d {version_minor}
+reg add \"{subkey}\" /f /v VersionBuild /t REG_DWORD /d {version_build}
+reg add \"{subkey}\" /f /v EstimatedSize /t REG_DWORD /d {size}
         "
         )
     }
@@ -4167,6 +4195,9 @@ pub fn alloc_console() {
 }
 
 fn get_license() -> Option<CustomServer> {
+    if crate::hbbs_http::betterdesk::uses_instance_enrollment() {
+        return None;
+    }
     let mut lic: CustomServer = Default::default();
     if let Ok(tmp) = get_license_from_exe_name() {
         lic = tmp;
@@ -4947,11 +4978,15 @@ mod tests {
             crate::install_app_name_from_display("BetterDesk Client"),
             "BetterDesk-Client"
         );
+        assert_eq!(
+            crate::install_app_name_from_display("BetterDesk - My Office"),
+            "BetterDesk---My-Office"
+        );
         assert!(validate_install_app_name(&crate::install_app_name_from_display(
             "BetterDesk Client"
         ))
         .is_ok());
-        for app_name in ["", "RustDesk&whoami", "RustDesk应用"] {
+        for app_name in ["", "RustDesk ", "RustDesk&whoami", "RustDesk应用"] {
             assert!(
                 validate_install_app_name(app_name).is_err(),
                 "unsafe application name was accepted: {app_name}"

@@ -27,6 +27,7 @@ const INSTALL_HANDOFF_HASH_MISMATCH_EXIT_CODE: u32 = 0x5253_0004;
 const BATCH_CODE_PAGE_FAILURE_EXIT_CODE: u32 = 0x5253_0005;
 const BATCH_OUTPUT_DIRECTORY_EXISTS_EXIT_CODE: u32 = 0x5253_0006;
 const BATCH_OUTPUT_DIRECTORY_CREATE_FAILURE_EXIT_CODE: u32 = 0x5253_0007;
+pub(super) const BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE: u32 = 0x5253_000D;
 const SHA256_HASH_LENGTH: usize = 32;
 
 type BatchHash = [u8; SHA256_HASH_LENGTH];
@@ -169,6 +170,7 @@ fn elevated_install_failure_reason(exit_code: u32) -> &'static str {
             "failed to create the installer output directory"
         }
         BATCH_SHORTCUT_DECODE_FAILURE_EXIT_CODE => "failed to decode an embedded shortcut",
+        BATCH_INSTALL_COPY_MISMATCH_EXIT_CODE => "the installed executable differs from the source",
         _ => "installer command failed",
     }
 }

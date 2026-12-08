@@ -147,6 +147,7 @@ pub extern "C" fn rustdesk_core_main_args(args_len: *mut c_int) -> *mut *mut c_c
             }
             Some(crate::core_main::CoreMainAction::ExitFailure(err)) => {
                 log::error!("Command failed: {err}");
+                std::process::exit(1);
             }
             None => {}
         }
@@ -215,7 +216,7 @@ pub unsafe extern "C" fn free_c_args(ptr: *mut *mut c_char, len: c_int) {
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "C" fn get_rustdesk_app_name(buffer: *mut u16, length: i32) -> i32 {
-    let name = crate::platform::wide_string(&crate::get_app_name());
+    let name = crate::platform::wide_string(&crate::get_display_app_name());
     if length > name.len() as i32 {
         std::ptr::copy_nonoverlapping(name.as_ptr(), buffer, name.len());
         return 0;
@@ -2170,7 +2171,6 @@ pub mod sessions {
             }
             session.close();
         }
-        update_session_count_to_server();
         sessions.len()
     }
 

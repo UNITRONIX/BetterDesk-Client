@@ -1,4 +1,5 @@
 name: BetterDesk embedded Support build
+run-name: BetterDesk Support ${{ inputs.generation_id }}
 
 on:
   workflow_dispatch:
@@ -15,6 +16,14 @@ on:
         description: "Expected BetterDesk-Client commit"
         required: true
         type: string
+      targets_json:
+        description: "Requested console build targets"
+        required: false
+        type: string
+      release_tag:
+        description: "Optional configured Windows release tag (support-qs-vX.Y.Z)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,16 +32,37 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-22.04
+    outputs:
+      package-name: ${{ steps.profile.outputs.package-name }}
     env:
       BETTERDESK_SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
+      PROFILE_PUBLIC_KEY: ${{ vars.BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      CLIENT_COMMIT: ${{ inputs.client_commit }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.client_commit }}
       - name: Validate incoming-only payload
+        id: profile
         run: |
+          set -euo pipefail
           python3 -m pip install --disable-pip-version-check PyNaCl
-          python3 scripts/validate_embedded_support_config.py
+          if [[ "$CLIENT_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "Client source changed; synchronize the console builder and dispatch again." >&2
+            exit 1
+          fi
+          args=()
+          if [[ -n "$PROFILE_PUBLIC_KEY" ]]; then
+            printf '%s\n' "$PROFILE_PUBLIC_KEY" > "$RUNNER_TEMP/support-profile.pub"
+            args+=(--public-key "$RUNNER_TEMP/support-profile.pub")
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^support-qs-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            args+=(--quicksupport)
+          fi
+          package_name="$(python3 scripts/validate_embedded_support_config.py --print-package-name "${args[@]}")"
+          printf 'package-name=%s\n' "$package_name" >> "$GITHUB_OUTPUT"
 
   build:
     needs: validate
@@ -41,11 +71,71 @@ jobs:
       upload-artifact: true
       upload-tag: support-${{ inputs.generation_id }}
       support-config-b64: ${{ inputs.config_b64 }}
+      support-package-name: ${{ needs.validate.outputs.package-name }}
       source-ref: ${{ inputs.client_commit }}
     secrets: inherit
 
-  package:
+  package-windows-qs:
     needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: betterdesk-windows-installers-*
+          path: raw
+          merge-multiple: true
+
+      - name: Collect configured Windows EXEs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir out
+          for arch in x86_64 aarch64; do
+            for variant in "" "-install"; do
+              exe="$(find raw -type f -name "betterdesk-*-${arch}${variant}.exe" -print -quit)"
+              test -s "$exe"
+              cp "$exe" "out/betterdesk-support-configured-windows-${arch}${variant}.exe"
+            done
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: betterdesk-support-configured-windows-${{ inputs.generation_id }}
+          path: out/*.exe
+          if-no-files-found: error
+
+  release-windows-qs:
+    if: inputs.release_tag != ''
+    needs: package-windows-qs
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: betterdesk-support-configured-windows-${{ inputs.generation_id }}
+          path: out
+      - name: Prepare release manifest
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check PyNaCl
+          python3 scripts/package_quicksupport_release.py out
+        env:
+          BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED }}
+      - name: Publish configured Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release create "$RELEASE_TAG" out/* --target "$GITHUB_SHA" --latest=false \
+            --title "BetterDesk QuickSupport $RELEASE_TAG" \
+            --notes "Windows Portable and Installer EXEs configured for this BetterDesk instance."
+
+  package:
+    needs: [validate, build]
     runs-on: ubuntu-22.04
     steps:
       - name: Download Windows builds
@@ -54,6 +144,13 @@ jobs:
           pattern: desktop-rustdesk-unsigned-windows-*
           path: raw/windows
           merge-multiple: false
+
+      - name: Download Windows installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: betterdesk-windows-installers-*
+          path: raw/windows-installers
+          merge-multiple: true
 
       - name: Download macOS builds
         uses: actions/download-artifact@v4
@@ -81,8 +178,11 @@ jobs:
         env:
           GENERATION_ID: ${{ inputs.generation_id }}
           CLIENT_COMMIT: ${{ inputs.client_commit }}
+          SUPPORT_CONFIG_B64: ${{ inputs.config_b64 }}
+          SUPPORT_PACKAGE_NAME: ${{ needs.validate.outputs.package-name }}
         run: |
           set -euo pipefail
+          test -n "$SUPPORT_CONFIG_B64"
           mkdir -p out
 
           for arch in x86_64 aarch64; do
@@ -98,49 +198,85 @@ jobs:
               exit 1
             fi
             (cd stage && zip -qr "../out/betterdesk-support-${GENERATION_ID}-windows-${arch}.zip" "windows-${arch}")
+            setup="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}-install.exe" -print -quit)"
+            portable="$(find raw/windows-installers -type f -name "betterdesk-*-${arch}.exe" -print -quit)"
+            test -s "$setup"
+            test -s "$portable"
+            cp "$setup" "out/betterdesk-support-${GENERATION_ID}-windows-${arch}-install.exe"
+            cp "$portable" "out/betterdesk-support-${GENERATION_ID}-windows-${arch}.exe"
           done
 
           for arch in x86_64 aarch64; do
             archive="$(find "raw/macos" -type f -name "*-${arch}-app.tar.gz" -print -quit)"
-            test -n "${archive}"
+            dmg="$(find "raw/macos/betterdesk-unsigned-macos-${arch}" -type f -name "*-${arch}.dmg" -print -quit)"
+            if [[ -d "raw/macos/betterdesk-signed-macos-${arch}" ]]; then
+              dmg="$(find "raw/macos/betterdesk-signed-macos-${arch}" -type f -name "*-${arch}.dmg" -print -quit)"
+            fi
+            test -s "${archive}"
+            test -s "${dmg}"
             mkdir -p "stage/macos-${arch}"
             tar -xzf "${archive}" -C "stage/macos-${arch}"
+            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/macos-${arch}/${SUPPORT_PACKAGE_NAME:-BetterDesk Client}.app/Contents/Frameworks/liblibrustdesk.dylib"; then
+              echo "Signed profile missing from macOS ${arch} binary" >&2
+              exit 1
+            fi
             if find "stage/macos-${arch}" -iname custom.txt -o -name .custom-txt-here | grep -q .; then
               echo "External config found in macOS artifact" >&2
               exit 1
             fi
             tar -C stage -czf "out/betterdesk-support-${GENERATION_ID}-macos-${arch}.tar.gz" "macos-${arch}"
+            cp "${dmg}" "out/betterdesk-support-${GENERATION_ID}-macos-${arch}.dmg"
           done
 
           for arch in x86_64 aarch64; do
             deb="$(find "raw/linux-${arch}" -type f -name '*.deb' -print -quit)"
-            test -n "${deb}"
+            test -s "${deb}"
             mkdir -p "stage/linux-${arch}/root"
             dpkg-deb -x "${deb}" "stage/linux-${arch}/root"
+            if ! grep -aFq -- "$SUPPORT_CONFIG_B64" "stage/linux-${arch}/root/usr/share/rustdesk/lib/librustdesk.so"; then
+              echo "Signed profile missing from Linux ${arch} binary" >&2
+              exit 1
+            fi
             if find "stage/linux-${arch}" -iname custom.txt -o -name .custom-txt-here | grep -q .; then
               echo "External config found in Linux artifact" >&2
               exit 1
             fi
             tar -C "stage/linux-${arch}" -czf "out/betterdesk-support-${GENERATION_ID}-linux-${arch}.tar.gz" root
+            cp "${deb}" "out/betterdesk-support-${GENERATION_ID}-linux-${arch}.deb"
           done
 
           python3 - <<'PY'
-          import hashlib, json, os
+          import hashlib, json, os, re
           from pathlib import Path
 
           root = Path("out")
+          generation_id = os.environ["GENERATION_ID"]
+          prefix = f"betterdesk-support-{generation_id}-"
           assets = []
           for item in sorted(root.iterdir()):
               if item.is_file():
+                  match = re.fullmatch(
+                      r"(windows|macos|linux)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|deb|dmg|exe)",
+                      item.name.removeprefix(prefix),
+                  )
+                  if not item.name.startswith(prefix) or match is None:
+                      raise SystemExit(f"Unexpected Support artifact {item.name}")
+                  platform, arch, setup, extension = match.groups()
+                  if (extension == "exe" and platform != "windows") or (setup and extension != "exe"):
+                      raise SystemExit(f"Unexpected Windows installer {item.name}")
+                  package_format = "setup-exe" if setup else ("portable" if extension in ("zip", "tar.gz") else extension)
                   assets.append({
                       "name": item.name,
+                      "platform": platform,
+                      "arch": arch,
+                      "format": package_format,
                       "sha256": hashlib.sha256(item.read_bytes()).hexdigest(),
                       "size": item.stat().st_size,
                   })
           manifest = {
               "schema_version": 1,
               "sku": "betterdesk-support",
-              "generation_id": os.environ["GENERATION_ID"],
+              "generation_id": generation_id,
               "client_commit": os.environ["CLIENT_COMMIT"],
               "assets": assets,
               "external_config": False,

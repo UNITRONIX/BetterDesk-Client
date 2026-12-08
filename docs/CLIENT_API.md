@@ -139,7 +139,6 @@ Auth konta / AB: zwykle `Authorization: Bearer {access_token}` z `LocalConfig`.
 | `/api/pairing/redeem` | [`pairing.rs`](../src/pairing.rs) | publiczne (POST), wymaga ważnego kodu | Kod 4–6 znaków → pełna konfiguracja połączenia (`signal`, `relay`, `api`, `key`) + enrollment |
 | `/api/pairing/config` | [`pairing.rs`](../src/pairing.rs) | publiczne (POST), wymaga ważnego kodu | Podgląd serwera bez rejestracji urządzenia (nie zużywa kodu) |
 | `/api/health` | [`api_base.rs`](../src/hbbs_http/api_base.rs) | publiczne (GET) | Sonda rozwiązywania API; decyduje, który schemat/port jest używany |
-
 ### 4.3.2. Parowanie kodem (host + 6 znaków)
 
 Zamiast QR lub długiego ciągu konfiguracji użytkownik wpisuje **adres serwera** i **kod**

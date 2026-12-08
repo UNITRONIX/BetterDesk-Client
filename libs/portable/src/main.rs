@@ -166,7 +166,11 @@ fn setup(
     } else {
         // home dir
         if let Some(dir) = dirs::data_local_dir() {
-            dir.join(app_dir_name(&reader.exe))
+            let mut app_dir = app_dir_name(&reader.exe);
+            if option_env!("BETTERDESK_PORTABLE_SETUP") == Some("1") {
+                app_dir.push_str("-setup");
+            }
+            dir.join(app_dir)
         } else {
             eprintln!("not found data local dir");
             return None;
@@ -229,7 +233,7 @@ fn is_windows_7() -> bool {
     false
 }
 
-fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
+fn execute(path: PathBuf, args: Vec<String>, _ui: bool, wait_for_exit: bool) -> Result<(), String> {
     println!("executing {}", path.display());
     // setup env
     let exe = std::env::current_exe().unwrap_or_default();
@@ -256,6 +260,14 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
     }
+    if wait_for_exit {
+        let status = cmd.status().map_err(|err| err.to_string())?;
+        if !status.success() {
+            return Err(format!("Installation failed: {status}"));
+        }
+        return Ok(());
+    }
+
     let _child = cmd.spawn();
 
     #[cfg(windows)]
@@ -269,6 +281,7 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
             }
         }
     }
+    Ok(())
 }
 
 fn main() -> Result<(), String> {
@@ -283,7 +296,9 @@ fn main() -> Result<(), String> {
         }
         i += 1;
     }
-    let click_setup = args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");
+    let click_setup = args.is_empty()
+        && (option_env!("BETTERDESK_PORTABLE_SETUP") == Some("1")
+            || arg_exe.to_lowercase().ends_with("install.exe"));
     #[cfg(windows)]
     let quick_support = args.is_empty() && win::is_quick_support_exe(&arg_exe);
     #[cfg(not(windows))]
@@ -297,6 +312,7 @@ fn main() -> Result<(), String> {
     }
 
     let mut ui = false;
+    let silent_install = cfg!(windows) && args.first().is_some_and(|arg| arg == "--silent-install");
     let reader = BinaryReader::new()?;
     if let Some(exe) = setup(
         reader,
@@ -310,7 +326,9 @@ fn main() -> Result<(), String> {
         } else if quick_support {
             args = vec!["--quick_support".to_owned()];
         }
-        execute(exe, args, ui);
+        execute(exe, args, ui, silent_install)?;
+    } else if silent_install {
+        return Err("Could not extract the installer".to_owned());
     }
     Ok(())
 }
@@ -382,6 +400,18 @@ mod win {
 #[cfg(test)]
 mod meta_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn silent_install_reports_child_failure() {
+        let cmd = PathBuf::from(std::env::var_os("ComSpec").expect("Windows command interpreter"));
+        let args = ["/d", "/c", "exit", "1"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let error = execute(cmd, args, false, true).expect_err("child exit must fail the setup");
+        assert!(error.starts_with("Installation failed:"), "{error}");
+    }
 
     #[test]
     fn resolve_within_rejects_paths_that_escape() {

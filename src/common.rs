@@ -1392,6 +1392,9 @@ pub fn get_api_server(api: String, custom: String) -> String {
     if Config::no_register_device() {
         return "".to_owned();
     }
+    if crate::hbbs_http::betterdesk::uses_instance_enrollment() {
+        return api.trim_end_matches('/').to_owned();
+    }
     // A previously resolved base already accounts for HTTPS-only servers; using it keeps
     // synchronous callers (account, address book) on the same endpoint as background sync.
     if api.is_empty() {
@@ -2668,6 +2671,51 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 const EMBEDDED_SUPPORT_CONFIG_B64: Option<&str> = option_env!("BETTERDESK_SUPPORT_CONFIG_B64");
 const GENERIC_SUPPORT_BUILD: Option<&str> = option_env!("BETTERDESK_GENERIC_SUPPORT");
 
+pub fn has_embedded_support_profile() -> bool {
+    EMBEDDED_SUPPORT_CONFIG_B64.is_some_and(|profile| !profile.trim().is_empty())
+}
+
+#[cfg(feature = "flutter")]
+pub fn get_display_app_name() -> String {
+    let app_name = get_app_name();
+    if !is_generic_support_client() && !has_embedded_support_profile() {
+        return app_name;
+    }
+
+    let settings = config::HARD_SETTINGS.read().unwrap();
+    format_support_display_name(settings.get("agent-name").map_or_else(
+        || support_name_suffix(&app_name),
+        String::as_str,
+    ))
+}
+
+#[cfg(any(feature = "flutter", windows))]
+fn support_name_suffix(app_name: &str) -> &str {
+    match app_name {
+        "BetterDesk Client" | "BetterDesk Support Agent" => "",
+        name => name,
+    }
+}
+
+#[cfg(any(feature = "flutter", windows))]
+fn format_support_display_name(name: &str) -> String {
+    let name = name.trim();
+    let suffix = match name.split_once(' ') {
+        Some((base, suffix)) if base.eq_ignore_ascii_case("BetterDesk") => {
+            let suffix = suffix.trim_start();
+            suffix.strip_prefix('-').unwrap_or(suffix).trim_start()
+        }
+        _ => name,
+    };
+    let label: String = suffix.chars().filter(|ch| !ch.is_control()).take(120).collect();
+    let label = label.trim();
+    if label.is_empty() || label.eq_ignore_ascii_case("BetterDesk") {
+        "BetterDesk".to_owned()
+    } else {
+        format!("BetterDesk - {label}")
+    }
+}
+
 /// Returns true for the GitHub-built generic Support Agent. It is permanently
 /// incoming-only, but receives its server endpoints during first-run pairing.
 pub fn is_generic_support_client() -> bool {
@@ -2688,7 +2736,14 @@ pub fn load_embedded_support_client() -> bool {
         return false;
     }
 
-    read_custom_client(config);
+    if let Some(key) = option_env!("BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        read_custom_client_with_key(config, key);
+    } else {
+        read_custom_client(config);
+    }
     if !config::is_permanent_incoming_only() {
         log::error!(
             "Embedded BetterDesk Support config was rejected: \
@@ -2824,6 +2879,11 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    const BETTERDESK_KEY: &str = include_str!("../res/betterdesk/custom-client-signing.pub");
+    read_custom_client_with_key(config, BETTERDESK_KEY);
+}
+
+fn read_custom_client_with_key(config: &str, key: &str) {
     let config = config.trim();
     if config.is_empty() {
         return;
@@ -2839,11 +2899,7 @@ pub fn read_custom_client(config: &str) {
         log::error!("Failed to decode custom client config");
         return;
     };
-    // Prefer BetterDesk OEM pubkey (res/betterdesk/custom-client-signing.pub).
-    // Generate with scripts/generate_custom_client_signing_key.py for the panel Generator.
-    const BETTERDESK_KEY: &str =
-        include_str!("../res/betterdesk/custom-client-signing.pub");
-    let key = BETTERDESK_KEY.trim();
+    let key = key.trim();
     if key.is_empty() {
         log::error!("BetterDesk custom-client signing public key is empty; use plain JSON custom.txt or generate keys");
         return;
@@ -2870,6 +2926,18 @@ fn apply_custom_client_map(data: &[u8]) {
     if let Some(app_name) = data.remove("app-name") {
         if let Some(app_name) = app_name.as_str() {
             *config::APP_NAME.write().unwrap() = app_name.to_owned();
+        }
+    }
+
+    #[cfg(windows)]
+    if has_embedded_support_profile() {
+        let name = match data.get("agent-name").and_then(serde_json::Value::as_str) {
+            Some(suffix) => format_support_display_name(suffix),
+            None => format_support_display_name(support_name_suffix(&get_app_name())),
+        };
+        match crate::platform::validate_install_app_name(&install_app_name_from_display(&name)) {
+            Ok(()) => *config::APP_NAME.write().unwrap() = name,
+            Err(err) => log::error!("Invalid Windows Support installation name: {err}"),
         }
     }
 
