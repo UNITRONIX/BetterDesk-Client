@@ -2748,8 +2748,8 @@ pub fn main_get_common(key: String) -> String {
     } else if key == "api-base-cached" {
         return crate::hbbs_http::api_base::diagnostics_json();
     } else if key == "update-check" {
-        // Settings → Updates. Network work stays off the synchronous FFI path.
-        return crate::updater::channel::check(false).to_json();
+        // Channelled update feed lives on origin/dev; keep the FFI key inert here.
+        return "{\"has_update\":false,\"channel\":\"stable\",\"error\":null}".to_owned();
     } else if key == "pairing-redeem" {
         // Settings → Network → "Connect with a code". The dialog calls
         // mainSetCommon(key: 'pairing-host'/'pairing-code') first.
@@ -2830,23 +2830,16 @@ pub fn main_set_common(_key: String, _value: String) {
         return;
     }
     if _key == "update-check-force" {
-        // Explicit "Check now": bypasses the minimum interval but still runs on the
-        // async path, so a slow network never blocks the UI isolate.
-        let result = crate::updater::channel::check(true);
+        // Channelled update feed is not wired on this branch; acknowledge the request.
         let _res = flutter::push_global_event(
             flutter::APP_TYPE_MAIN,
-            serde_json::json!({ "name": "update-check", "result": result.to_json() }).to_string(),
+            "{\"name\":\"update-check\",\"result\":{\"has_update\":false,\"channel\":\"stable\",\"error\":null}}"
+                .to_owned(),
         );
         return;
     }
     if _key == "update-channel" {
-        // Only the two known channels are accepted; an unknown value would silently make
-        // every check fail.
-        match _value.trim().to_ascii_lowercase().as_str() {
-            "stable" | "main" => crate::updater::channel::UpdateChannel::Stable.set_selected(),
-            "dev" | "development" => crate::updater::channel::UpdateChannel::Dev.set_selected(),
-            other => log::warn!("ignoring unknown update channel: {other}"),
-        }
+        log::warn!("update-channel is not wired on this branch: {}", _value);
         return;
     }
     #[cfg(target_os = "windows")]

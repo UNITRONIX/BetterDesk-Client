@@ -3039,6 +3039,8 @@ String getWindowName({WindowType? overrideType}) {
       return "Port Forward - $name";
     case WindowType.RemoteDesktop:
       return "Remote Desktop - $name";
+    case WindowType.SupportPairing:
+      return translate('Connect with a code');
     default:
       break;
   }

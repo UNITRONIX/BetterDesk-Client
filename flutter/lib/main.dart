@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common/widgets/overlay.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/install_page.dart';
 import 'package:flutter_hbb/desktop/pages/server_page.dart';
+import 'package:flutter_hbb/desktop/pages/support_pairing_page.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_file_transfer_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_view_camera_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
@@ -97,6 +98,14 @@ Future<void> main(List<String> args) async {
           argument,
           kAppTypeDesktopTerminal,
         );
+        break;
+      case WindowType.SupportPairing:
+        desktopType = DesktopType.main;
+        runMultiWindow(
+          argument,
+          kAppTypeDesktopSupportPairing,
+        );
+        break;
       default:
         break;
     }
@@ -226,6 +235,9 @@ void runMultiWindow(
         params: argument,
       );
       break;
+    case kAppTypeDesktopSupportPairing:
+      widget = SupportPairingPage(params: argument);
+      break;
     default:
       // no such appType
       exit(0);
@@ -274,6 +286,9 @@ void runMultiWindow(
       break;
     case kAppTypeDesktopTerminal:
       await restoreWindowPosition(WindowType.Terminal, windowId: kWindowId!);
+      break;
+    case kAppTypeDesktopSupportPairing:
+      // Fixed compact frame set at create time; keep it centered/resizable.
       break;
     default:
       // no such appType

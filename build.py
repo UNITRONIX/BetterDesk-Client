@@ -64,6 +64,34 @@ def system2(cmd):
         sys.exit(-1)
 
 
+# flutter pub get prints every constrained upgrade as "x.y (a.b available)"; that listing is
+# advisory noise and drowns real build output. Resolve deps once, then build with --no-pub.
+_FLUTTER_PUB_NOISE = re.compile(
+    r' available\)$|packages have newer versions|Try `flutter pub outdated`|^Got dependencies!$'
+)
+
+
+def flutter_pub_get_quiet():
+    # Windows resolves `flutter.bat` via the shell; argv-only CreateProcess does not.
+    proc = subprocess.Popen(
+        'flutter pub get',
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        shell=True,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        text = line.rstrip('\n')
+        if _FLUTTER_PUB_NOISE.search(text):
+            continue
+        if text:
+            print(text)
+    if proc.wait() != 0:
+        sys.stderr.write("Error occurred when executing: `flutter pub get`. Exiting.\n")
+        sys.exit(-1)
+
+
 def get_version():
     with open("Cargo.toml", encoding="utf-8") as fh:
         for line in fh:
@@ -714,7 +742,8 @@ def build_flutter_deb(version, features):
         system2(f'cargo build --locked --features {features} --lib --release')
         ffi_bindgen_function_refactor()
     os.chdir('flutter')
-    system2('flutter build linux --release')
+    flutter_pub_get_quiet()
+    system2('flutter build linux --release --no-pub')
     system2('mkdir -p tmpdeb/usr/bin/')
     system2('mkdir -p tmpdeb/usr/share/rustdesk')
     system2('mkdir -p tmpdeb/usr/share/rustdesk/files/systemd/')
@@ -917,12 +946,13 @@ def build_flutter_dmg(version, features):
     system2(
         "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
     os.chdir('flutter')
+    flutter_pub_get_quiet()
     # cargo builds a single-arch dylib for the host; restrict Xcode to the same arch
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
     mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
     system2(
-        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
+        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release --no-pub')
     system2('cp -rf ../target/release/service "./build/macos/Build/Products/Release/BetterDesk Client.app/Contents/MacOS/"')
     '''
     system2(
@@ -937,7 +967,8 @@ def build_flutter_arch_manjaro(version, features):
         system2(f'cargo build --locked --features {features} --lib --release')
     ffi_bindgen_function_refactor()
     os.chdir('flutter')
-    system2('flutter build linux --release')
+    flutter_pub_get_quiet()
+    system2('flutter build linux --release --no-pub')
     system2(f'strip {flutter_build_dir}/lib/librustdesk.so')
     os.chdir('../res')
     system2('HBB=`pwd`/.. FLUTTER=1 makepkg -f')
@@ -951,7 +982,8 @@ def build_flutter_windows(version, features, skip_portable_pack):
             print("cargo build failed, please check rust source code.")
             exit(-1)
     os.chdir('flutter')
-    system2('flutter build windows --release')
+    flutter_pub_get_quiet()
+    system2('flutter build windows --release --no-pub')
     os.chdir('..')
     # Always refresh the core DLL into the Flutter runner output (CMake install can
     # leave a stale copy if the previous run locked librustdesk.dll).

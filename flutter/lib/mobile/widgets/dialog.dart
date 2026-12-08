@@ -12,6 +12,60 @@ void _showSuccess() {
   showToast(translate("Successful"));
 }
 
+/// Redeem a host + short code via the Rust pairing path (`pairing-input` /
+/// `pairing-redeem`). Returns the JSON map from Rust (`ok`, `error_key`, …).
+Future<Map<String, dynamic>> redeemPairingCode(String host, String code) async {
+  await bind.mainSetCommon(key: 'pairing-input', value: '$host\n$code');
+  final raw = await bind.mainGetCommon(key: 'pairing-redeem');
+  final result = jsonDecode(raw);
+  if (result is! Map<String, dynamic>) {
+    throw FormatException('invalid pairing response');
+  }
+  return result;
+}
+
+/// Maps a Rust-side pairing error key to the display text (English source).
+String pairingErrorText(String key) {
+  switch (key) {
+    case 'pairing-code-format':
+      return 'The code must be 6 characters (letters and digits, no 0, 1, O, I, L, U)';
+    case 'pairing-code-invalid':
+      return 'The code is invalid or has expired';
+    case 'pairing-host-required':
+      return 'Enter the server address, for example desk.example.com or 192.168.1.10';
+    case 'pairing-host-mismatch':
+      return 'The server answered with a different address. Check the address and try again.';
+    case 'pairing-device-id-missing':
+      return 'This device has no ID yet. Start the service and try again.';
+    case 'pairing-timeout':
+      return 'The server did not respond in time. Check the address and try again.';
+    case 'pairing-enrollment-locked':
+      return 'Enter an enrollment token or approve this device in the panel';
+    case 'pairing-enrollment-rejected':
+      return 'Enrollment was rejected';
+    case 'pairing-identity-conflict':
+      return 'This device ID belongs to another machine';
+    case 'pairing-server-unreachable':
+    default:
+      return 'Could not reach the server. Check the address and that HTTPS is enabled.';
+  }
+}
+
+/// Success line after redeem: pending waits for Approve; approved/ready shows Connected.
+String pairingSuccessText(Map<String, dynamic> result) {
+  final serverName = (result['server_name'] as String?) ?? '';
+  final enrollment = ((result['enrollment_status'] as String?) ?? '').toLowerCase();
+  if (enrollment == 'pending') {
+    final base = translate('Waiting for operator approval');
+    return serverName.isEmpty ? base : '$base: $serverName';
+  }
+  if (enrollment == 'rejected') {
+    return translate('Enrollment was rejected');
+  }
+  final connected = translate('Connected');
+  return serverName.isEmpty ? connected : '$connected: $serverName';
+}
+
 /// "Connect with a code": server address + 6-character pairing code.
 ///
 /// The client needs only these two values; the server answers with every endpoint the
@@ -42,12 +96,7 @@ void showPairingDialog(OverlayDialogManager dialogManager,
         statusIsError = false;
       });
       try {
-        await bind.mainSetCommon(key: 'pairing-input', value: '$host\n$code');
-        final raw = await bind.mainGetCommon(key: 'pairing-redeem');
-        final result = jsonDecode(raw);
-        if (result is! Map<String, dynamic>) {
-          throw 'invalid response';
-        }
+        final result = await redeemPairingCode(host, code);
         if (result['ok'] != true) {
           final key = result['error_key'] as String? ?? '';
           setState(() {
@@ -55,19 +104,16 @@ void showPairingDialog(OverlayDialogManager dialogManager,
             statusIsError = true;
             statusText = key.isEmpty
                 ? translate('Could not pair with the server')
-                : translate(_pairingErrorText(key));
+                : translate(pairingErrorText(key));
           });
           return;
         }
-        final serverName = (result['server_name'] as String?) ?? '';
-        final enrollment = (result['enrollment_status'] as String?) ?? '';
+        final enrollment =
+            ((result['enrollment_status'] as String?) ?? '').toLowerCase();
         setState(() {
           busy = false;
-          statusIsError = false;
-          statusText = serverName.isEmpty
-              ? translate('Connected')
-              : '${translate('Connected')}: $serverName'
-                  '${enrollment.isEmpty ? '' : ' ($enrollment)'}';
+          statusIsError = enrollment == 'rejected';
+          statusText = pairingSuccessText(result);
         });
         if (result['insecure'] == true) {
           showToast(translate('Connected over plain HTTP. Enable HTTPS on the server.'));
@@ -125,8 +171,9 @@ void showPairingDialog(OverlayDialogManager dialogManager,
             ),
             const SizedBox(height: 12),
             field(translate('Server address'), hostCtrl, autofocus: true),
+            // Allow dashes/spaces from panel paste; Rust normalizes to 6 chars.
             field(translate('Pairing code'), codeCtrl,
-                maxLength: 6, capitalization: TextCapitalization.characters),
+                maxLength: 16, capitalization: TextCapitalization.characters),
             if (statusText.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -165,25 +212,6 @@ void showPairingDialog(OverlayDialogManager dialogManager,
       ],
     );
   });
-}
-
-/// Maps a Rust-side pairing error key to the display text.
-String _pairingErrorText(String key) {
-  switch (key) {
-    case 'pairing-code-format':
-      return 'The code must be 6 characters (letters and digits, no 0, 1, O, I, L, U)';
-    case 'pairing-code-invalid':
-      return 'The code is invalid or has expired';
-    case 'pairing-host-required':
-      return 'Enter the server address, for example desk.example.com';
-    case 'pairing-host-mismatch':
-      return 'The server answered with a different address. Check the address and try again.';
-    case 'pairing-device-id-missing':
-      return 'This device has no ID yet. Start the service and try again.';
-    case 'pairing-server-unreachable':
-    default:
-      return 'Could not reach the server. Check the address and that HTTPS is enabled.';
-  }
 }
 
 void setTemporaryPasswordLengthDialog(
