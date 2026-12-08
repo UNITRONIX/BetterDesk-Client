@@ -64,7 +64,12 @@ fn verify_server_token_signature(device_id: &str, device_token: &str, signature_
     let Ok(sig_bytes) = crate::decode64(signature_b64) else {
         return false;
     };
-    let Some(sig) = sign::Signature::from_slice(&sig_bytes) else {
+    if sig_bytes.len() != sign::SIGNATUREBYTES {
+        return false;
+    }
+    let mut sig_arr = [0u8; sign::SIGNATUREBYTES];
+    sig_arr.copy_from_slice(&sig_bytes);
+    let Ok(sig) = sign::Signature::from_bytes(&sig_arr) else {
         return false;
     };
     let mut expected = Vec::with_capacity(14 + device_id.len() + 1 + device_token.len());
