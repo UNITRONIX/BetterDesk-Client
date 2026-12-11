@@ -1146,6 +1146,10 @@ jobs:
               aarch64)
                 export PATH=/opt/flutter-elinux/bin:$PATH
                 sed -i "s/flutter build linux --release/flutter-elinux build linux --verbose/g" ./build.py
+                # build.py resolves dependencies with a separate `flutter pub get`
+                # before building with --no-pub. Only flutter-elinux is on PATH in
+                # this container, so the plain `flutter` call would fail.
+                sed -i "s/'flutter pub get'/'flutter-elinux pub get'/g" ./build.py
                 sed -i "s/x64\/release/arm64\/release/g" ./build.py
               ;;
               x86_64)
