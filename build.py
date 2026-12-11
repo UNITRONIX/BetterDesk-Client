@@ -77,7 +77,10 @@ def flutter_pub_get_quiet():
         'flutter pub get',
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        # `universal_newlines` rather than `text`: the Linux release builds run
+        # inside an ubuntu18.04 container whose Python is 3.6, where `text` was
+        # never a valid Popen argument and the build died with a TypeError.
+        universal_newlines=True,
         shell=True,
     )
     assert proc.stdout is not None
