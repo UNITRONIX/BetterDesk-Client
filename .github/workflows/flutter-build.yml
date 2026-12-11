@@ -668,6 +668,14 @@ jobs:
           popd
 
       - name: Install build runtime
+        env:
+          # Homebrew's implicit self-update runs a full `git fetch` of its taps and
+          # hangs for hours on some hosted runners (seen on macos-15-intel: the step
+          # sat for 2h+ on three consecutive runs). The packages are installed from
+          # the preinstalled taps, so the update is pure overhead here.
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
           brew install llvm create-dmg
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
