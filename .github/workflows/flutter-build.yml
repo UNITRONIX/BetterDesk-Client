@@ -685,24 +685,13 @@ jobs:
               brew install pkg-config
           fi
 
-      - name: Install LLVM (best effort)
-        # Nothing in this workflow consumes this LLVM: `create-dmg` above is the only
-        # package the build actually calls, and `clang` comes from the Xcode
-        # toolchain. It is installed for parity with upstream, best effort: on
-        # `macos-15-intel` Homebrew has no bottle and builds LLVM from source, which
-        # ran for 15+ minutes and used to block the whole release. Capping it means a
-        # slow or missing LLVM no longer costs the leg its artifacts.
-        continue-on-error: true
-        timeout-minutes: 20
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-        run: |
-          brew install llvm || {
-            echo "::warning::brew install llvm failed or timed out; continuing with the Xcode clang"
-            exit 0
-          }
+      # No `brew install llvm` here. Nothing in this workflow consumes it: bindgen in
+      # libs/scrap/build.rs takes libclang from the Xcode toolchain (no LIBCLANG_PATH
+      # is ever set), `clang` is echoed from Xcode for diagnostics only, and the
+      # Homebrew fallback in that build script looks up packages in
+      # /opt/homebrew/Cellar. On `macos-15-intel` Homebrew has no LLVM bottle, so the
+      # install built it from source and blocked both x64 legs for 15+ minutes on
+      # every run. `create-dmg` above is the only package the packaging steps call.
 
       - name: Install NASM
         run: |
