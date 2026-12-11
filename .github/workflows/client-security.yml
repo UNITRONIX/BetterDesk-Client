@@ -158,4 +158,8 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
 
       - name: Run library tests
-        run: cargo test --lib
+        # `--features linux-pkg-config` makes magnum-opus resolve libopus through
+        # pkg-config instead of requiring VCPKG_ROOT, which this job does not
+        # provision. Without it the build script panics with
+        # "Couldn't find VCPKG_ROOT" before any test runs.
+        run: cargo test --lib --features linux-pkg-config
