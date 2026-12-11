@@ -1,132 +1,152 @@
-# Oficjalny klient BetterDesk (desktop)
+# Official BetterDesk desktop client
 
-Ten fork ([BetterDesk-Client](../)) jest **oficjalnym klientem desktop BetterDesk**:
+This fork ([BetterDesk-Client](../)) is the **official BetterDesk desktop client**:
 
-1. **Nie łączy się** z publiczną infrastrukturą rustdesk.com.
-2. Użytkownik **wpisuje** ID / Relay / API / Key (Settings → Network) lub importuje deploy string z panelu.
-3. Klient **identyfikuje się** wobec API jako `betterdesk-desktop` (`device_type` / `client_product`) oraz jawnym `product_sku` (`betterdesk-desktop` | `betterdesk-support`).
-4. Mechanizmy konfiguracji (`BETTERDESK_SUPPORT_CONFIG_B64`, deploy string i legacy `custom.txt`) są zachowane pod **Client Generator** w panelu web (dwa SKU — dualizm poniżej).
+1. It **does not connect** to public rustdesk.com infrastructure.
+2. The user **enters** ID / Relay / API / Key (Settings → Network) or imports a deploy
+   string from the panel.
+3. The client **identifies itself** to the API as `betterdesk-desktop`
+   (`device_type` / `client_product`) with an explicit `product_sku`
+   (`betterdesk-desktop` | `betterdesk-support`).
+4. Configuration mechanisms (a signed `custom.txt` profile, deploy string, and legacy
+   `custom.txt`) are driven from the panel's **Quick Support** page. The retired
+   embedded compile-time payload (`BETTERDESK_SUPPORT_CONFIG_B64`) still exists for
+   compatibility but is no longer a product path.
 
-## Kill public cloud
+## Killing the public cloud
 
-| Warstwa | Zachowanie |
-|---------|------------|
-| `RENDEZVOUS_SERVERS` | puste — brak `rs-ny.rustdesk.com` |
-| `get_api_server_` | pusty string zamiast `admin.rustdesk.com` |
-| `get_key` | brak fallbacku do publicznego `RS_PUB_KEY` |
-| Update check | URL pusty — nie woła `api.rustdesk.com` |
-| Connect `id@public` | zablokowane / ignorowane |
+| Layer | Behaviour |
+|-------|-----------|
+| `RENDEZVOUS_SERVERS` | empty — no `rs-ny.rustdesk.com` |
+| `get_api_server_` | empty string instead of `admin.rustdesk.com` |
+| `get_key` | no fallback to a public `RS_PUB_KEY` |
+| Update check | empty URL — never calls `api.rustdesk.com` |
+| Connect `id@public` | blocked / ignored |
 
-Bez skonfigurowanego serwera klient **nie rejestruje się** na publicznym cloudu. Status bar pokazuje tip → otwiera Settings → Network.
+Without a configured server the client **does not register** with the public cloud. The
+status bar shows a hint that opens Settings → Network.
 
-## Ręczna konfiguracja (produkt codzienny)
+## Manual configuration (the everyday product)
 
-1. Panel BetterDesk → Dashboard → **RustDesk Client Configuration**.
-2. W kliencie: Settings → Network → ID / Relay / API / Key (lub **Import** deploy string).
-3. API: `http://<host>:21114` (native) lub `:21121` (Docker AIO); klucz = `id_ed25519.pub`.
+1. BetterDesk panel → Dashboard → **RustDesk Client Configuration**.
+2. In the client: Settings → Network → ID / Relay / API / Key (or **Import** a deploy string).
+3. API: `http://<host>:21114` (native) or `:21121` (Docker AIO); the key is `id_ed25519.pub`.
 
-Deploy string = `reverse(base64({host,relay,api,key}))` — ten sam format co stock RustDesk / Dashboard.
+The deploy string is `reverse(base64({host,relay,api,key}))` — the same format as stock
+RustDesk and the Dashboard.
 
-## Identyfikacja klienta
+## Client identity
 
-`get_sysinfo()`, heartbeat i enrollment wysyłają m.in.:
+`get_sysinfo()`, heartbeat, and enrollment send, among others:
 
-- `app_name` — `BetterDesk Client` / `BetterDesk Support Agent` (lub z `custom.txt`)
-- exe / proces — `betterdesk` (`betterdesk.exe` na Windows)
-- `client` / `client_product` / `device_type` — zawsze `betterdesk-desktop` (`BETTERDESK_CLIENT_PRODUCT`; legacy CDAP-safe)
-- `product_sku` — `betterdesk-desktop` (full) or `betterdesk-support` (bake-in incoming-only)
-- `conn_mode` — `normal` or `incoming-only` (effective mode; permanent Support
-  Agent comes from `HARD_SETTINGS`; full client may carry a signed API policy)
-- `effective_conn_mode`, `policy_revision`, `policy_status` — remote policy state
-  for clients with capability `connection-mode.remote-control`
-- opcjonalnie `enrollment_status`, `branding_revision`, `branding_source`
+- `app_name` — `BetterDesk Client` / `BetterDesk Support Agent` (or from `custom.txt`)
+- exe / process — `betterdesk` (`betterdesk.exe` on Windows)
+- `client` / `client_product` / `device_type` — always `betterdesk-desktop`
+  (`BETTERDESK_CLIENT_PRODUCT`; legacy CDAP-safe)
+- `product_sku` — `betterdesk-desktop` (full) or `betterdesk-support` (incoming-only agent)
+- `conn_mode` — `normal` or `incoming-only` (effective mode; a permanent Support Agent
+  comes from `HARD_SETTINGS`; the full client may carry a signed API policy)
+- `effective_conn_mode`, `policy_revision`, `policy_status` — remote policy state for
+  clients with the `connection-mode.remote-control` capability
+- optionally `enrollment_status`, `branding_revision`, `branding_source`
 - `license` — `AGPL-3.0-only`
 - `upstream_project` / `upstream_repo` — RustDesk + `https://github.com/rustdesk/rustdesk`
 - `source_repo` — `https://github.com/UNITRONIX/BetterDesk-Client`
 
-Helper HTTP: [`src/hbbs_http/betterdesk.rs`](../src/hbbs_http/betterdesk.rs) (`/api/health`, `/api/branding`, `/api/server-key`, identity helpers).
+HTTP helpers: [`src/hbbs_http/betterdesk.rs`](../src/hbbs_http/betterdesk.rs) (`/api/health`,
+`/api/branding`, `/api/server-key`, identity helpers).
 
-## Dualizm SKU (Full Client vs Support Agent)
+## SKU dualism (Full Client versus Support Agent)
 
-The panel Generator builds **two** product variants from the same source. The
-full client stays configurable; Support embeds the server profile at build time
-and does not use `custom.txt`. The full client may separately enable reversible
-effective-mode control via API; that does not change SKU and does not weaken
-the permanent Support Agent.
+One source tree produces **two** product variants. The full client stays configurable;
+the Support Agent is permanently incoming-only and receives its instance profile at
+package time. The full client may separately enable reversible effective-mode control
+through the API; that does not change the SKU and does not weaken the permanent Support
+Agent.
 
-| SKU | Generator / bake-in | Desktop mode | Servers / key | Branding | Strategy / API config |
-|-----|---------------------|--------------|-----------------|----------|------------------------|
+| SKU | Configuration | Desktop mode | Servers / key | Branding | Strategy / API config |
+|-----|---------------|--------------|---------------|----------|-----------------------|
 | **BetterDesk Client** (full) | Official Desktop (default `remote-connection-mode=Y`) or `examples/betterdesk-custom.example.json` | Normal by default; remotely `incoming-only` (hybrid) | `default-settings` or fleet `override-settings` | `GET /api/branding` | Heartbeat `strategy` + enrollment + sysinfo + signed mode command |
-| **BetterDesk Support Agent** | `product_type: betterdesk-support` / embedded Support workflow | **Permanent** `conn-type: incoming` | Baked into the signed payload + `hide-server-settings` | Same `/api/branding` | Branding + enrollment/status; **no** exit from incoming-only |
+| **BetterDesk Support Agent** | Quick Support package from the panel (signed profile) | **Permanent** `conn-type: incoming` | In the signed profile + `hide-server-settings` | Same `/api/branding` | Branding + enrollment/status; **no** exit from incoming-only |
 
 **Enforcement (panel / API — outside this repo):**
 
-- On register/heartbeat: if `product_sku=betterdesk-support` (or tags `betterdesk-support,incoming-only`), mark the device as Support Agent.
+- On register/heartbeat: if `product_sku=betterdesk-support` (or the tags
+  `betterdesk-support,incoming-only`), mark the device as a Support Agent.
 - Do not send strategies that remove incoming-only or conflict with Support fleet servers.
-- Panel UI may offer mode switching only for devices with capability
-  `connection-mode.remote-control`; device details show `product_sku`,
+- The panel UI may offer mode switching only for devices with the
+  `connection-mode.remote-control` capability; device details show `product_sku`,
   `conn_mode`, `policy_revision`, enrollment, and branding revision.
 
-**Enforcement (client):** permanent Support Agent `conn-type` stays only in
-`HARD_SETTINGS`; effective-mode commands are accepted only inside a
-`betterdesk_envelope`, with server signature, device target, revision, and
-expiry. Heartbeat `strategy` must not change mode or bypass the trusted
-command.
+**Enforcement (client):** the permanent Support Agent `conn-type` exists only in
+`HARD_SETTINGS`; effective-mode commands are accepted only inside a `betterdesk_envelope`
+with a server signature, device target, revision, and expiry. A heartbeat `strategy`
+must not change the mode or bypass the trusted command.
 
-## Client Branding (runtime, z API)
+## Client Branding (runtime, from the API)
 
-Po poprawnej konfiguracji Network (`api-server`) oficjalny klient **automatycznie** pobiera branding z publicznego `GET {api}/api/branding` (bez loginu konta, bez specjalnych uprawnień).
+Once Network (`api-server`) is configured, the official client **automatically** fetches
+branding from the public `GET {api}/api/branding` (no account login, no special
+permissions).
 
-| Zachowanie | Szczegóły |
-|------------|-----------|
-| Trigger | pętla `hbbs_http::sync` (po heartbeat / gdy API skonfigurowane) |
-| Persist | LocalConfig `branding-*` + plik logo; `branding-source=server` |
-| Clear | gdy usunięto/zmieniono `api-server`, albo serwer ma `revision=0` (nigdy nie zapisano w panelu) |
-| UI | Settings → Branding w trybie managed (read-only) gdy `branding-source=server` |
-| Stock RustDesk | **nie** woła `/api/branding`; dostaje tylko bezpieczny podzbiór przez heartbeat `strategy.config_options` (np. `display-name`) |
+| Behaviour | Details |
+|-----------|---------|
+| Trigger | the `hbbs_http::sync` loop (after heartbeat / when the API is configured) |
+| Persist | LocalConfig `branding-*` plus a logo file; `branding-source=server` |
+| Clear | when `api-server` is removed or changed, or the server reports `revision=0` (never saved in the panel) |
+| UI | Settings → Branding is managed (read-only) when `branding-source=server` |
+| Stock RustDesk | does **not** call `/api/branding`; it receives only a safe subset through the heartbeat `strategy.config_options` (for example `display-name`) |
 
-Źródło prawdy edytuje panel: **Main → Client Branding** (nie Settings → Branding konsoli). Kontrakt: `schema_version`, `revision`, pola firmy/kontaktu/logo, `accent_color` i `background_color` (`#RRGGBB` lub `#AARRGGBB`), `profiles.betterdesk` / `profiles.rustdesk`.
+The source of truth is edited in the panel: **Main → Client Branding** (not the console's
+Settings → Branding). Contract: `schema_version`, `revision`, company/contact/logo fields,
+`accent_color` and `background_color` (`#RRGGBB` or `#AARRGGBB`), `profiles.betterdesk` /
+`profiles.rustdesk`.
 
-## Attribution / licencja (AGPL-3.0)
+## Attribution / license (AGPL-3.0)
 
-BetterDesk Client **jest forkiem klienta RustDesk**. W Settings → About oraz w sysinfo:
+The BetterDesk Client **is a fork of the RustDesk client**. In Settings → About and in
+sysinfo it reports:
 
-- licencja **AGPL-3.0** (plik `LICENSE` w repo)
-- link do **kodu źródłowego forka** (`BetterDesk-Client`)
-- link do **upstream** (`rustdesk/rustdesk`)
-- copyright UNITRONIX + oryginalnych autorów RustDesk / Purslane
+- the **AGPL-3.0** license (`LICENSE` in the repo)
+- a link to the **fork source** (`BetterDesk-Client`)
+- a link to **upstream** (`rustdesk/rustdesk`)
+- copyright UNITRONIX plus the original RustDesk / Purslane authors
 
-Stałe: `UPSTREAM_*` / `FORK_REPO_URL` / `LICENSE_*` w [`libs/hbb_common/src/config.rs`](../libs/hbb_common/src/config.rs) oraz [`flutter/lib/consts.dart`](../flutter/lib/consts.dart).
+Constants: `UPSTREAM_*` / `FORK_REPO_URL` / `LICENSE_*` in
+[`libs/hbb_common/src/config.rs`](../libs/hbb_common/src/config.rs) and
+[`flutter/lib/consts.dart`](../flutter/lib/consts.dart).
 
-## Embedded build pod Generator (panel)
+## Per-instance configuration (panel quick support)
 
-| Mechanizm | Rola |
+| Mechanism | Role |
 |-----------|------|
-| **Compile-time Support config** | Signed base64(NaCl-sign(JSON)) przekazany przez `BETTERDESK_SUPPORT_CONFIG_B64`; payload trafia do binarium |
-| **Plain/signed `custom.txt`** | Legacy/migration only; nie jest wynikiem embedded production builda |
-| **MSI template** | [`res/msi/preprocess.py`](../res/msi/preprocess.py) — cab2 z `custom.txt` + branding |
-| **Deploy string** | Dashboard / Import — bez przebudowy binarki |
-| **Exe license** | `host=`,`key=`,`api=`,`relay=` w nazwie pliku (portable) |
+| **Signed `custom.txt`** | The product path. `base64(NaCl-sign(JSON))` produced by the instance server, shipped beside the binary |
+| **`instance-key.json`** | The instance signing key plus the server's attestation of it, so the agent can pin the key before any network call |
+| **Deploy string** | Dashboard / Import — no rebuild |
+| **Exe license** | `host=`,`key=`,`api=`,`relay=` in the file name (portable) |
+| **Compile-time payload** | Retired. `BETTERDESK_SUPPORT_CONFIG_B64` remains only for already-issued packages |
 
-### Generowanie kluczy podpisujących
+### Generating signing keys
 
 ```bash
 python scripts/new_custom_client_signing_pair.py
-python scripts/verify_signing_key_pair.py --seed <plik-seeda>
-python scripts/sign_custom_client_config.py examples/betterdesk-custom.example.json --seed <plik-seeda> > custom.txt
+python scripts/verify_signing_key_pair.py --seed <seed-file>
+python scripts/sign_custom_client_config.py examples/betterdesk-custom.example.json --seed <seed-file> > custom.txt
 ```
 
-Skrypt zapisuje **publiczny** klucz do `res/betterdesk/` (do commita) i **prywatny** seed
-poza drzewem repo (`%LOCALAPPDATA%\BetterDesk\QS-signing\` na Windows). Seed nigdy nie
-wchodzi do gita — `*.seed` jest ignorowany. Wcześniejszy `custom-client-signing.seed.example`
-został usunięty: trafił na produkcyjną konsolę, więc klucz wymieniono.
+The script writes the **public** key into `res/betterdesk/` (to be committed) and the
+**private** seed outside the repository (`%LOCALAPPDATA%\BetterDesk\QS-signing\` on
+Windows). The seed never enters git — `*.seed` is ignored. The former
+`custom-client-signing.seed.example` was removed: it had reached a production console, so
+the key was rotated.
 
-Po wygenerowaniu przebuduj klienta, żeby `include_str!` wkompilował nowy `.pub`, i wgraj
-seed na konsolę (`BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED` lub `<dataDir>/custom-client-signing.seed`).
-Przed zaufaniem konsoli sprawdź parę skryptem `verify_signing_key_pair.py` — niezgodny seed
-daje profile, które klient po cichu odrzuca.
+After generating, rebuild the client so `include_str!` embeds the new `.pub`, and install
+the seed on the console (`BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED` or
+`<dataDir>/custom-client-signing.seed`). Before trusting a console, verify the pair with
+`verify_signing_key_pair.py` — a mismatched seed produces profiles the client silently
+discards.
 
-### Przykład `default-settings` (user może zmienić Network)
+### `default-settings` example (the user may change Network)
 
 ```json
 {
@@ -140,15 +160,23 @@ daje profile, które klient po cichu odrzuca.
 }
 ```
 
-Fleet lock: te same pola w `override-settings` (+ opcjonalnie `hide-server-settings`).
+Fleet lock: the same fields in `override-settings` (plus optionally
+`hide-server-settings`).
 
-## Support Agent (incoming-only, jak QuickSupport)
+## Support Agent (incoming-only, QuickSupport style)
 
-### QuickSupport z profilem Twojej instancji
+### Quick Support with your instance profile
 
-Skopiuj [przykład profilu](../examples/betterdesk-support-agent.example.json) do własnego pliku JSON. Wpisz w polu `agent-name` na przykład `IT Support`, aby agent miał nazwę `BetterDesk - IT Support`. Puste pole daje nazwę `BetterDesk`. W skonfigurowanym instalatorze Windows ta nazwa pojawia się też w domyślnym katalogu w `Program Files`, skrótach i na liście aplikacji. Używaj liter ASCII, cyfr, spacji, łączników i podkreśleń. Uzupełnij publiczne adresy ID, relay i HTTPS API oraz klucz publiczny z `id_ed25519.pub`.
+Copy the [profile example](../examples/betterdesk-support-agent.example.json) to your own
+JSON file. Set `agent-name` (for example `IT Support`) so the agent is named
+`BetterDesk - IT Support`; an empty field yields `BetterDesk`. In a configured Windows
+installer the name also appears in the default `Program Files` directory, shortcuts, and
+the application list. Use ASCII letters, digits, spaces, hyphens, and underscores. Fill in
+the public ID, relay, and HTTPS API addresses and the public key from `id_ed25519.pub`.
 
-Do lokalnego buildu Windows x64 potrzebujesz narzędzi z [instrukcji buildu Windows](BUILD_DESKTOP.md) i wygenerowanego Flutter bridge. Skrypt domyślnie czyta ustawienia z `%ProgramData%\BetterDesk\build.env`.
+A local Windows x64 build needs the tools from the
+[Windows build guide](BUILD_DESKTOP.md) and a generated Flutter bridge. The script reads
+settings from `%ProgramData%\BetterDesk\build.env` by default.
 
 ```cmd
 python -m pip install PyNaCl -r libs/portable/requirements.txt
@@ -156,137 +184,187 @@ python scripts/build_windows_qs.py "%USERPROFILE%\betterdesk-qs.json" --validate
 python scripts/build_windows_qs.py "%USERPROFILE%\betterdesk-qs.json"
 ```
 
-Skrypt tworzy parę kluczy podpisujących profil w `%LOCALAPPDATA%\BetterDesk\QS-signing` przy pierwszym użyciu i korzysta z niej przy kolejnych buildach. Skopiuj oba EXE z katalogu `target/qs-windows-*` na VM. Do udostępnienia ich przez portal użyj tych samych nazw plików i katalogu `BETTERDESK_PORTAL_WINDOWS_QS_DIR`.
+The script creates a profile signing key pair in `%LOCALAPPDATA%\BetterDesk\QS-signing` on
+first use and reuses it afterwards. Copy both EXEs from `target/qs-windows-*` to a VM. To
+serve them through the portal, use the same file names and the
+`BETTERDESK_PORTAL_WINDOWS_QS_DIR` directory.
 
-#### Build w GitHub Actions
+A Quick Support profile carries: the server, relay and HTTPS API addresses, the rendezvous
+public key, `approve-mode=both`, `verification-method=use-both-passwords`,
+`allow-quick-support-password=Y`, and `allow-logon-screen-password=N` in
+`override-settings`. The EXE reads the profile from its own directory. Device registration
+follows the server policy.
 
-Workflow [BetterDesk embedded Support build](../.github/workflows/support-build.yml) przyjmuje podpisany profil oparty na [przykładzie Support Agent](../examples/betterdesk-support-agent.example.json). Profil zawiera publiczne adresy serwera ID, relay i API oraz klucz publiczny rendezvous. Ustaw klucz publiczny podpisujący profil w zmiennej repozytorium `BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY`. Bez tej zmiennej workflow korzysta z klucza `res/betterdesk/custom-client-signing.pub`.
+- **Linux** The `.deb` works on Debian and Ubuntu; `.rpm` covers Fedora, RHEL, and openSUSE.
+  Both install the service and the tray entry.
+- **macOS** Drag the application from the `.dmg` into `Applications`. The workflow prefers a
+  notarized `.dmg` when Apple signing data is available.
 
-Do testu pobierz artefakt `betterdesk-support-configured-windows-<generation_id>`. Aby panel mógł zaimportować wydanie, podaj `release_tag` w formacie `support-qs-vX.Y.Z`, dodaj `approve-mode=both`, `verification-method=use-both-passwords`, `allow-quick-support-password=Y` i `allow-logon-screen-password=N` w `override-settings` przed podpisaniem profilu oraz ustaw osobny sekret `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. W obu wariantach EXE agent czyta profil z własnego binarium. Rejestracja urządzeń działa zgodnie z polityką serwera.
+### Releasing the Support Agent
 
-Artefakt `betterdesk-support-<generation_id>` zawiera również paczki z tym samym podpisanym profilem dla Linuksa i macOS w wersjach x86_64 i ARM64.
+Packages are built by the `BetterDesk-Client` repository in the **single** release
+workflow. The `BetterDesk` repository provides the console that verifies and serves them.
 
-- **Linux** Instalator `.deb` działa na Debianie i Ubuntu. Po rozpakowaniu archiwum portable uruchom `./root/usr/share/rustdesk/betterdesk` w rozpakowanym katalogu z bibliotekami i danymi.
-- **macOS** Z obrazu `.dmg` przeciągnij aplikację do `Applications`. Wersja portable to pakiet `.app` w archiwum `.tar.gz`. Workflow preferuje notaryzowany `.dmg`, gdy build ma dostęp do danych podpisywania Apple.
+#### General release for Windows, Linux, and macOS
 
-### Wydanie Support Agent po merge do mastera
+1. A push to `dev` (or `master`/`main`) runs **BetterDesk desktop release**, which builds
+   both SKUs and publishes a unified release `v<ver>` plus a companion `support-v<ver>`.
+   The separate generic-support workflow was removed — there is nothing to dispatch by hand.
+2. After the run, check the `betterdesk-support-generic-*` assets: Windows `.exe`/`.msi`,
+   Linux `.deb`/`.rpm`, macOS `.dmg` for each architecture. Archives are not produced and
+   must not be.
+3. On clean machines verify installation, uninstall, restart after a reboot, and a real
+   remote session. Confirm ARM64 support on ARM64 hardware.
+4. In the console choose **BetterDesk Agents → Import latest release** (the `support-v*`
+   tag). Open the **Quick Support** page, create an agent, and download its package — it
+   should connect to your instance without typing an address.
 
-Pakiety buduje repozytorium `BetterDesk-Client`. Repozytorium `BetterDesk` dostarcza konsolę i portal, które weryfikują i udostępniają gotowe paczki.
+The workflow needs the `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED` secret to sign the import
+manifest. Set the release public key in the console via
+`BETTERDESK_SUPPORT_RELEASE_PUBLIC_KEY` and the repository via
+`BETTERDESK_SUPPORT_RELEASE_REPO` (for example `UNITRONIX/BetterDesk-Client`).
 
-#### Wydanie ogólne dla Windows, Linuksa i macOS
+The manifest signature verifies the import. For EXE signing on Windows the workflow uses
+the `SIGN_BASE_URL` and `SIGN_SECRET_KEY` secrets. macOS notarization uses
+`MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`, and
+`MACOS_NOTARIZE_JSON`. Before publishing to users, verify the EXE signature and the
+notarization of the downloaded DMG.
 
-1. W repozytorium `BetterDesk-Client` otwórz **Actions → BetterDesk Support Agent generic release → Run workflow**. Wybierz `master`. W polu `source_ref` podaj SHA commita po merge’u, a `publish_release` ustaw na `false`. [Ręczne uruchamianie workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
-2. W podsumowaniu zakończonego przebiegu pobierz z **Artifacts** paczkę `betterdesk-support-generic-*`. Zawiera ona `manifest.json`, `manifest.sig`, `SHA256SUMS` i pliki do pobrania. Dla każdej architektury x64 i ARM64 oczekuj Windows Portable EXE oraz Installer EXE, Linuksa `.deb` oraz portable `.tar.gz` i macOS `.dmg` oraz aplikacji `.app` w archiwum `.tar.gz`. Windows może mieć dodatkowo ZIP i MSI. [Pobieranie artefaktów](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
-3. Na czystych maszynach sprawdź start portable, instalację i odinstalowanie, ponowny start po restarcie i rzeczywistą sesję zdalną. Użyj adresu TEST i sparuj agentów ogólnych. Na Windows sprawdź oba EXE, na Debianie lub Ubuntu `.deb` i archiwum, a na macOS zarówno `.dmg`, jak i aplikację z archiwum. Potwierdź obsługę ARM64 na sprzęcie ARM64.
-4. Po udanym teście utwórz nowy tag `support-vX.Y.Z` na **tym samym przetestowanym commicie** i wypchnij tylko ten tag. Push taga automatycznie uruchomi build i publikację w GitHub Releases. Wybierz numer wyższy od istniejącego wydania w repozytorium. Konsola wybiera najnowsze opublikowane wydanie o pasującym prefiksie.
-5. W konsoli **TEST** wybierz **BetterDesk Agents → Import latest release**. Otwórz `/portal`, sprawdź zakładki **Portable** i **Installers** oraz pobierz próbkę każdej paczki. Po zatwierdzeniu testu wykonaj osobny import w odpowiedniej konsoli.
+#### Quick Support per instance (no compilation)
 
-W kroku 4 możesz wypchnąć tag z PowerShella w repozytorium `BetterDesk-Client`.
+Quick Support is no longer a separate build. An agent is a **released installer** plus a
+**signed instance profile**, assembled once by the console:
 
-```powershell
-git fetch origin master
-$sha = Read-Host "SHA przetestowanego commita"
-$tag = Read-Host "Nowy tag w formacie support-vX.Y.Z"
-git tag $tag $sha
-if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
-```
+1. The console creates an agent (the **Quick Support** panel): name, client version from a
+   `support-v*` tag, server address, relay, API, rendezvous public key.
+2. The **server** signs the profile with its instance key and publishes an attestation of
+   that key signed by the rendezvous key (`GET /api/quick-support/instance-keys`,
+   `POST /api/quick-support/sign`). The private key never leaves the server.
+3. The console assembles the package once: the released installer plus `custom.txt` and
+   `instance-key.json`. Later downloads only read the cache — they do not build.
+4. An installer is **only** `.exe`/`.msi`, `.deb`/`.rpm`, or `.dmg`. No zips or archives.
 
-Workflow potrzebuje sekretu repozytorium `BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED`. Gdy używasz własnego klucza wydania, jego klucz publiczny trafia do `BETTERDESK_SUPPORT_RELEASE_PUBLIC_KEY` w konsoli, a repozytorium wydania do `BETTERDESK_SUPPORT_RELEASE_REPO`, np. `UNITRONIX/BetterDesk-Client`. Domyślny tryb importu pobiera publicznie dostępne wydania `support-v*`. Do testu samego buildu wystarczy artefakt z kroku 2.
+Keys are **unique per instance** and generated automatically on first use
+(`betterdesk-server/crypto/instancekeys`), stored beside the server key with `0600`
+permissions. The agent pins the instance key after verifying the attestation with the
+rendezvous key, and refuses any later change.
 
-Podpis manifestu służy do weryfikacji importu. Do podpisu EXE w Windows workflow korzysta z sekretów `SIGN_BASE_URL` i `SIGN_SECRET_KEY`. Notaryzacja macOS korzysta z `MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY` i `MACOS_NOTARIZE_JSON`. Przed publikacją dla użytkowników sprawdź podpis EXE oraz notaryzację pobranego DMG.
+The Support Agent is a **separate SKU**: the user sees **ID + password**, **cannot connect**
+to other devices, and a technician connects from a **full** BetterDesk desktop **to** the
+agent. Remote desktop input is one-way (controller → host); chat, clipboard, and files may
+work both ways according to session permissions.
 
-#### QuickSupport z nazwą i adresem konkretnej instancji
-
-1. Przygotuj osobny profil dla TEST z `agent-name`, adresami i publicznym kluczem tej instancji. Podpisz go skryptem `scripts/sign_custom_client_config.py` z opcją `--seed` wskazującą prywatny plik podpisujący profil. Publiczną część tej pary wpisz w zmiennej repozytorium `BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY`. W GitHub Actions wklej wyłącznie podpisany wynik Base64 jako `config_b64`.
-2. Uruchom **Actions → BetterDesk embedded Support build → Run workflow** z `master`. Ustaw `client_commit` na SHA po merge’u, `generation_id` na identyfikator testu, np. `oci-test-1`, i zostaw `release_tag` puste.
-3. Pobierz cztery samodzielne EXE Windows z `betterdesk-support-configured-windows-<generation_id>`. Instalatory i paczki portable Linuksa oraz macOS są w `betterdesk-support-<generation_id>`. Sprawdź, czy paczka łączy się z właściwą instancją bez wpisywania adresu. Na Windows potwierdź też nazwę w Program Files i skrótach, hasło jednorazowe i zapis hasła stałego, jeżeli profil je włącza.
-4. Jeśli chcesz importować skonfigurowane **Windows EXE** przez panel, opublikuj je przez ten sam workflow z `release_tag=support-qs-vX.Y.Z` i `client_commit` identycznym z SHA przebiegu. Na tej konsoli ustaw `BETTERDESK_SUPPORT_RELEASE_KIND=configured-windows`, repozytorium i publiczny klucz wydania. Ten tryb importuje Windows EXE. Skonfigurowane paczki Linuksa i macOS pobiera się obecnie z **Artifacts**.
-
-Support Agent to **osobny SKU** Generatora (patrz dualizm powyżej): użytkownik widzi **ID + hasło**, **nie łączy się** do innych urządzeń, a technik łączy się z **pełnego** BetterDesk desktop **do** agenta. Zdalny pulpit (input) jest jednokierunkowy (controller → host); chat / schowek / pliki mogą działać w obie strony wg uprawnień sesji.
-
-Nie wymaga nowego protokołu — hard setting `conn-type: incoming` (`is_incoming_only()` w [`libs/hbb_common/src/config.rs`](../libs/hbb_common/src/config.rs); blokada outbound w [`src/client.rs`](../src/client.rs); UI w [`flutter/lib/desktop/pages/desktop_home_page.dart`](../flutter/lib/desktop/pages/desktop_home_page.dart)).
+No new protocol is required — the mechanism is the hard setting `conn-type: incoming`
+(`is_incoming_only()` in [`libs/hbb_common/src/config.rs`](../libs/hbb_common/src/config.rs);
+the outbound block in [`src/client.rs`](../src/client.rs); UI in
+[`flutter/lib/desktop/pages/desktop_home_page.dart`](../flutter/lib/desktop/pages/desktop_home_page.dart)).
 
 ### Embedded Support SKU
 
-1. Zbuduj desktop jak w [BUILD_DESKTOP.md](BUILD_DESKTOP.md) albo użyj release `desktop/*` z GitHub Actions.
-2. Dla lokalnego testu ustaw podpisany payload w `BETTERDESK_SUPPORT_CONFIG_B64` i zbuduj klienta.
-3. Produkcyjna ścieżka to **panel BetterDesk → Generator** oraz workflow [`support-build.yml`](../.github/workflows/support-build.yml), który buduje sześć targetów i publikuje artefakt workflow bez `custom.txt`.
+1. Build the desktop as described in [BUILD_DESKTOP.md](BUILD_DESKTOP.md), or use a
+   `desktop/*` release from GitHub Actions.
+2. For a local test, place a signed payload in `BETTERDESK_SUPPORT_CONFIG_B64` and build.
+3. The product path is the **BetterDesk panel → Quick Support** page: the console assembles
+   an installer from the release plus the signed profile and the attested instance key.
+   There is no per-customer build workflow any more — `support-build.yml` and
+   `betterdesk-support-generic-release.yml` were removed.
 
-Top-level (→ `HARD_SETTINGS`):
+Top-level keys (→ `HARD_SETTINGS`):
 
-| Klucz | Wartość | Efekt |
-|-------|---------|--------|
-| `conn-type` | `incoming` | Ukrywa Connect UI; blokuje outbound (wyjątek: verified switch-sides); `product_sku=betterdesk-support` |
-| `disable-settings` | `Y` | Ukrywa Settings (opcjonalny lockdown floty) |
+| Key | Value | Effect |
+|-----|-------|--------|
+| `conn-type` | `incoming` | Hides the Connect UI; blocks outbound (exception: verified switch-sides); `product_sku=betterdesk-support` |
+| `disable-settings` | `Y` | Hides Settings (optional fleet lockdown) |
 
-W `override-settings`: serwery + `key`, `hide-server-settings`, `hide-help-cards`.
+In `override-settings`: the servers plus `key`, `hide-server-settings`, `hide-help-cards`.
 
-### Runtime branding + enrollment
+### Runtime branding and enrollment
 
-Z bake-in `api-server` (oba SKU):
+From the configured `api-server` (both SKUs):
 
 - Branding: `GET /api/branding` (~60 s) — panel **Main → Client Branding**
-- Enrollment: `POST /api/devices/register` z `device_type=betterdesk-desktop` (legacy) + `product_sku` / `conn_mode` / `tags` (managed → kolejka akceptacji; open → od razu)
+- Enrollment: `POST /api/devices/register` with `device_type=betterdesk-desktop` (legacy)
+  plus `product_sku` / `conn_mode` / `tags` (managed → approval queue; open → immediate)
 
-Dla QS i instalatora przypisanego do instancji profil Generatora zawiera `betterdesk-instance-enrollment: Y`, adres API HTTPS i publiczny klucz serwera. Ustaw tryb rejestracji `managed`, aby operator zatwierdzał nowe urządzenia. Agent podpisuje zgłoszenie lokalnym kluczem instalacji, a serwer sprawdza powiązanie podpisu z własną instancją. Po akceptacji agent weryfikuje podpis serwera i zapisuje indywidualny token powiązany z adresem API, kluczem serwera i tożsamością urządzenia. Ta ścieżka wymaga aktualizacji serwera i wygenerowania nowych paczek z aktualnym klientem. Paczki ogólne pobierane z wydania wymagają osobnej konfiguracji instancji.
+For a Quick Support package the profile contains `betterdesk-instance-enrollment: Y`, the
+HTTPS API address, and the server public key. Use the `managed` registration mode so an
+operator approves new devices. The agent signs its request with its local install key and
+the server checks the signature against its own instance. After approval the agent verifies
+the server signature and stores an individual token bound to the API address, the server
+key, and the device identity.
 
-### CI: unified Full Client + Support Agent
+### CI: unified Full Client plus Support Agent
 
-Jedyny publiczny workflow release: [`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml) (wołany build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **dwa warianty**: Full + generic Support).
+The only public release workflow is
+[`.github/workflows/betterdesk-desktop-release.yml`](../.github/workflows/betterdesk-desktop-release.yml)
+(called build: [`flutter-build.yml`](../.github/workflows/flutter-build.yml) — **two
+variants**: Full and generic Support).
 
-| Trigger | Zachowanie |
-|---------|------------|
-| Push na `master` / `main` | Build obu SKU + **stable** release `v<ver>` (+ companion `support-v<ver>` dla panelu) |
-| Push na `dev` | Build obu SKU + **development prerelease** `v<ver>-dev.<run>-<sha>` |
-| Tag `v*` (lub legacy `desktop/*`) | Build + release pod tym tagiem |
-| `workflow_dispatch` | Ręczny build / tag |
+| Trigger | Behaviour |
+|---------|-----------|
+| Push to `master` / `main` | Build both SKUs + a **stable** release `v<ver>` (plus a companion `support-v<ver>` for the panel) |
+| Push to `dev` | Build both SKUs + a **development prerelease** `v<ver>-dev.<run>-<sha>` |
+| Tag `v*` (or legacy `desktop/*`) | Build and release under that tag |
+| `workflow_dispatch` | Manual build / tag |
 
-Jeden GitHub Release zawiera:
-- pełny BetterDesk Client (`product_sku=betterdesk-desktop`, bez `custom.txt`)
-- generic Support Agent (`product_sku=betterdesk-support`, incoming-only, bez bake-in serwera)
-- opis z **dwoma tabelami** download (Full, potem Incoming-only)
+A single GitHub Release contains:
 
-Companion tag `support-v*` (te same assety Support + signed manifest) służy panelowi **BetterDesk Agents → Import latest release**. Osobny `betterdesk-support-generic-release.yml` jest deprecated. Embedded Support per klient nadal buduje `support-build.yml` (panel).
+- the full BetterDesk Client (`product_sku=betterdesk-desktop`, no `custom.txt`)
+- the generic Support Agent (`product_sku=betterdesk-support`, incoming-only, no server
+  bake-in)
+- notes with **two** download tables (Full, then Incoming-only)
 
-Zakres platform: **Windows / Linux / macOS** (x86_64 + aarch64; macOS arm64 może być pominięty gdy brak runnera). Brak jobów Android, iOS, AppImage, Flatpak, Sciter, DRM, web, F-Droid, nightly/tag upstream.
+The companion `support-v*` tag (the same Support assets plus a signed manifest) is what the
+panel's **BetterDesk Agents → Import latest release** uses.
 
-| Asset | Zawartość |
-|-------|-----------|
-| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Full Client: portable + instalatory Windows |
-| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Full Client: instalatory + portable Linux |
-| `betterdesk-*-macos-*.dmg` / `.tar.gz` | Full Client: DMG + archiwum macOS |
-| `betterdesk-support-generic-{windows\|linux\|macos}-*` | Support Agent: ZIP/EXE/MSI / portable tar |
-| `generator-templates-*.tar.gz` + manifest | Czyste binaria pod konsolowy Generator |
+Platform scope: **Windows / Linux / macOS** (x86_64 + aarch64; macOS arm64 may be skipped
+when no runner is assigned). There are no Android, iOS, AppImage, Flatpak, Sciter, DRM, web,
+F-Droid, or upstream nightly/tag jobs.
+
+| Asset | Contents |
+|-------|----------|
+| `betterdesk-*-windows-*.tar.gz` / `.exe` / `.msi` | Full Client: portable + Windows installers |
+| `betterdesk-*-linux-*.deb` / `.rpm` / `*-portable.tar.gz` | Full Client: installers + portable Linux |
+| `betterdesk-*-macos-*.dmg` / `.tar.gz` | Full Client: DMG + macOS archive |
+| `betterdesk-support-generic-{windows\|linux\|macos}-*` | Support Agent: **installers only** — EXE/MSI, DEB/RPM, DMG |
 | `betterdesk-template-*.msi` | MSI template (cab2) |
 
-Pack lokalnie: `python scripts/pack_generator_templates.py --dist-root ./dist --out ./generator-templates --version … --archive`.
-Walidacja: `python scripts/validate_generator_templates.py --root ./generator-templates`.
-Manifest generatora wymaga kompletu Windows/Linux/macOS x86_64+aarch64, binariów bez `custom.txt`, markerów injectowania i hashy archiwów. Paczka zawiera także plik `.sha256` dla archiwum generatora.
+The Support Agent ships no archives: every file installs with one click or one package
+manager command. The console adds the instance profile and signing key when it assembles a
+package.
 
-### Baseline bezpieczeństwa floty
+### Fleet security baseline
 
-- Produkcja embedded: podpisany payload wkompilowany do binarium; seed tylko na konsoli (`BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED`).
-- Release klienta odrzuca unsigned plain JSON; plain JSON pozostaje dostępny wyłącznie dla buildów debug.
-- Serwery w `override-settings` + `hide-server-settings` / `disable-settings`.
-- Preferuj HTTPS dla `api-server` gdy panel to umożliwia; `/api/branding` jest publicznym GET (kosmetyka — zaufanie = Twój API).
-- Technik używa pełnego klienta (bez `conn-type: incoming`).
-- Support bundle może opcjonalnie dołączyć skrypty instalacji usługi/autostartu dla Windows, Linux i macOS. Opcje są wyłączone domyślnie.
-- Branding firmy, kolorów i logo jest pobierany runtime przez `GET /api/branding`; obraz logo nie jest osadzany w `custom.txt` ani w paczce generatora.
+- Quick Support keys are **per instance**, generated automatically by the server and stored
+  `0600` beside the rendezvous key. There is no static key in the repository or the console.
+- The instance key attestation is signed by the rendezvous key, so the agent verifies it
+  offline. Once pinned, a different key is refused.
+- The client release rejects unsigned plain JSON; plain JSON remains available only for debug
+  builds.
+- Servers live in `override-settings` plus `hide-server-settings` / `disable-settings`.
+- Prefer HTTPS for `api-server` where the panel supports it; `/api/branding` is a public GET
+  (cosmetic — trust comes from your API).
+- A technician uses the full client (without `conn-type: incoming`).
+- Company branding, colors, and the logo are fetched at runtime through `GET /api/branding`;
+  the logo image is not embedded in `custom.txt` or in the Support package.
 
-### vs legacy CDAP Support Agent
+### Versus the legacy CDAP Support Agent
 
-Dawny Go/Wails Support Agent w monorepo BetterDesk został usunięty. Oficjalna ścieżka to **BetterDesk-Client** + embedded Support workflow + Generator w panelu (`product_type: betterdesk-support`).
+The former Go/Wails Support Agent in the BetterDesk monorepo was removed. The official path
+is **BetterDesk-Client** plus the console **Quick Support** page (`product_sku:
+betterdesk-support`).
 
-## Pliki kluczowe
+## Key files
 
-| Temat | Ścieżka |
-|-------|--------|
+| Topic | Path |
+|-------|------|
 | Defaults / kill public | `libs/hbb_common/src/config.rs` |
 | API / key / custom.txt | `src/common.rs` |
+| Instance key pinning | `src/hbbs_http/betterdesk/instance_keys.rs`, `instance_key_bootstrap.rs` |
 | BetterDesk HTTP (branding + enrollment) | `src/hbbs_http/betterdesk.rs` |
 | Signing keys | `res/betterdesk/` |
-| Scripts | `scripts/generate_custom_client_signing_key.py`, `sign_custom_client_config.py`, `pack_generator_templates.py` |
-| Przykład full client | `examples/betterdesk-custom.example.json` |
-| Przykład Support Agent | `examples/betterdesk-support-agent.example.json` |
-| Clean desktop CI | `.github/workflows/betterdesk-desktop-release.yml` |
-| Łączność | [CONNECTIVITY.md](CONNECTIVITY.md) |
+| Scripts | `scripts/new_custom_client_signing_pair.py`, `sign_custom_client_config.py`, `verify_signing_key_pair.py` |
+| Full client example | `examples/betterdesk-custom.example.json` |
+| Support Agent example | `examples/betterdesk-support-agent.example.json` |
+| Desktop CI | `.github/workflows/betterdesk-desktop-release.yml` |
+| Connectivity | [CONNECTIVITY.md](CONNECTIVITY.md) |

@@ -13,11 +13,11 @@ on:
         type: string
         default: "nightly"
       support-config-b64:
-        description: "Signed embedded Support config; empty for the full Client"
+        description: "Retired: embedded per-customer Support config. Kept empty; the console adds the profile at package time."
         type: string
         default: ""
       support-package-name:
-        description: "Installer display name from the verified Support profile"
+        description: "Retired: no longer needed. Support agents are packaged by the console."
         type: string
         default: ""
       generic-support:
@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
       source-ref:
-        description: "Exact source commit for an embedded Support build"
+        description: "Retired: exact source commit for an embedded Support build."
         type: string
         default: ""
       version:

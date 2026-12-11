@@ -95,9 +95,13 @@ def _classify_desktop(name: str) -> tuple[str, str, str] | None:
 
 
 def _classify_support(name: str) -> tuple[str, str, str] | None:
-    """Return (platform, arch, kind) for Support Agent assets."""
+    """Return (platform, arch, kind) for Support Agent assets.
+
+    Installers only: archives are no longer produced, so a name carrying `.zip`
+    or `.tar.gz` is not recognised and cannot be linked by mistake.
+    """
     m = re.match(
-        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)(-install)?\.(zip|tar\.gz|msi|exe|deb|dmg)$",
+        r"^betterdesk-support-generic-(windows|linux|macos)-(x86_64|aarch64)(-install)?\.(msi|exe|deb|rpm|dmg)$",
         name,
     )
     if not m:
@@ -106,11 +110,10 @@ def _classify_support(name: str) -> tuple[str, str, str] | None:
     if setup:
         return ("windows", arch, "setup-exe") if platform == "windows" and ext == "exe" else None
     kind = {
-        "zip": "portable",
-        "tar.gz": "portable",
         "msi": "msi",
         "exe": "exe",
         "deb": "deb",
+        "rpm": "rpm",
         "dmg": "dmg",
     }[ext]
     return platform, arch, kind
@@ -184,8 +187,9 @@ def render_table(
         blurb = (
             "**Type:** incoming-only Support Agent (`product_sku=betterdesk-support`). "
             "Accepts remote support only — does **not** start outbound sessions to other devices. "
-            "On first run enter your BetterDesk server URL and pair with a QR code. "
-            "Import into the panel via **BetterDesk Agents → Import latest release**."
+            "Installers here are generic: the server address and instance signing key are added "
+            "per instance by the console, which serves a ready-to-install package from its "
+            "**Quick Support** page. Import into the panel via **BetterDesk Agents → Import latest release**."
         )
 
     lines = [

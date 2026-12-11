@@ -74,16 +74,19 @@ python scripts/sign_custom_client_config.py examples/betterdesk-support-agent.ex
 
 Runtime branding: `GET /api/branding` (both SKUs). Enrollment: `POST /api/devices/register` (`device_type=betterdesk-desktop` + `product_sku` / `conn_mode`).
 
-### Generator templates (CI)
+### Quick Support packages (console)
 
-[`.github/workflows/betterdesk-desktop-release.yml`](../../.github/workflows/betterdesk-desktop-release.yml) publishes clean desktops + `generator-templates-<version>.tar.gz`.
+Quick Support agents are not compiled per customer. The console creates an agent, the
+server signs its profile with the instance key, and the console assembles a released
+installer with `custom.txt` and `instance-key.json`. That assembly happens once per
+profile, and later downloads only read the cache.
 
-```bash
-python scripts/pack_generator_templates.py --dist-root ./dist --out ./generator-templates --version 1.5.0 --archive
-```
+The release workflow
+[`.github/workflows/betterdesk-desktop-release.yml`](../../.github/workflows/betterdesk-desktop-release.yml)
+publishes the generic installers under `betterdesk-support-generic-*`: EXE/MSI, DEB/RPM,
+and DMG. Archives are not produced — a support agent must install with one click or one
+package-manager command.
 
-The BetterDesk console installs the archive from a Client release or accepts a
-local upload. It verifies the archive checksum, manifest schema, platform
-completeness, binary paths and injection markers before replacing an existing
-module. Production builds require `BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED` or
-`data/custom-client-signing.seed`; the seed is never part of the Client release.
+The instance private key never leaves the server (`betterdesk-server/crypto/instancekeys`).
+The agent pins the published key after verifying the server's attestation with the
+rendezvous key, and refuses any later change.

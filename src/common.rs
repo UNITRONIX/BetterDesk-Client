@@ -2757,11 +2757,15 @@ pub fn load_custom_client() {
     if load_embedded_support_client() {
         return;
     }
+    // A generic Support Agent build applies its incoming-only defaults first, then
+    // keeps reading `custom.txt`. The profile a Quick Support package carries is
+    // what binds the agent to one instance: its server, its relay key, and the
+    // attested signing key. Returning here instead would ignore that profile
+    // entirely and leave every agent unconfigured.
     if is_generic_support_client() {
         apply_custom_client_map(
             br#"{"app-name":"BetterDesk Support Agent","conn-type":"incoming","disable-settings":"N","disable-installation":"Y","override-settings":{"hide-server-settings":"N","hide-help-cards":"Y"}}"#,
         );
-        return;
     }
 
     #[cfg(debug_assertions)]

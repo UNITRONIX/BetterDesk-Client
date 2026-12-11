@@ -22,7 +22,10 @@ name: Client Security & Tests
 
 on:
   push:
-    branches: [master]
+    # `dev` is the working branch, so the security gate has to run there too.
+    # It used to run on `master` only, which meant every change landed on `dev`
+    # with no dependency or test gate at all.
+    branches: [master, main, dev]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -30,7 +33,7 @@ on:
       - 'libs/**'
       - '.github/workflows/client-security.yml'
   pull_request:
-    branches: [master]
+    branches: [master, main, dev]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'

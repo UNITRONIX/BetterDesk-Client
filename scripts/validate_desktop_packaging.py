@@ -147,55 +147,65 @@ require(
 )
 
 # ---------------------------------------------------------------------------
-# Issue #516: the generic Linux bundle is built with `dpkg-deb -x`, which
-# extracts only the data archive. The deb maintainer script (postinst) is what
-# creates /usr/bin/betterdesk, so it never runs and the tarball shipped an
-# empty usr/bin while its .desktop entries still ran `Exec=betterdesk %u`.
-# Nothing started after unpacking. These assertions keep the packaging step
-# honest: the launcher must be created explicitly, and it must be a relative
-# symlink because postinst hardcodes /usr/share/rustdesk/... paths that are
-# invalid for an archive unpacked under any other prefix.
+# Support packaging ships installers only.
 #
-# Packaging now lives in scripts/package_support_generic.sh (unified release).
+# Archives were removed deliberately: a support agent is something a
+# non-technical person runs once, so every download must install by double-click
+# or a single package-manager command. These assertions keep a future edit from
+# quietly reintroducing a zip or a portable tree, which would send users back to
+# "extract this folder, keep the files together, arrange autostart yourself".
+#
+# Packaging lives in scripts/package_support_generic.sh (unified release).
 # ---------------------------------------------------------------------------
 generic_pkg = read("scripts/package_support_generic.sh")
-require(
-    "scripts/package_support_generic.sh",
-    generic_pkg,
-    "ln -sfn ../share/rustdesk/betterdesk",
-)
-require(
-    "scripts/package_support_generic.sh",
-    generic_pkg,
-    "install -d",
-)
-if "dpkg-deb -x" not in generic_pkg:
-    failures.append(
-        "scripts/package_support_generic.sh: expected package_linux to extract the deb with dpkg-deb -x"
+
+# Every installer family must be produced by the packer.
+for fmt in ("exe", "msi", "deb", "rpm", "dmg"):
+    require(
+        "scripts/package_support_generic.sh",
+        generic_pkg,
+        f".{fmt}",
     )
-# The bundle must not gain a step that runs absolute-path maintainer scripts.
-for banned in ("dpkg -i", "dpkg --install", "dpkg-deb -e"):
-    if banned in generic_pkg:
-        failures.append(
-            f"scripts/package_support_generic.sh: must not run {banned!r}; "
-            "it uses absolute /usr/share/rustdesk paths that break unpack-anywhere archives"
-        )
-# A shipped installer that honours PREFIX, plus a short README.
-require("scripts/package_support_generic.sh", generic_pkg, "install.sh")
-require("scripts/package_support_generic.sh", generic_pkg, 'PREFIX="${PREFIX:-/usr/local}"')
-require("scripts/package_support_generic.sh", generic_pkg, "README.txt")
-# The launcher target must be verified to exist, not assumed.
+
+# No archive may reach the release. The packer mentions the extensions only in
+# its own abort guard, so assert the guard exists rather than scanning for the
+# strings, which would always match.
 require(
     "scripts/package_support_generic.sh",
     generic_pkg,
-    'test -x "${rootdir}/usr/share/rustdesk/betterdesk"',
+    "Installers only",
+)
+require(
+    "scripts/package_support_generic.sh",
+    generic_pkg,
+    "Archive found in out/",
 )
 
-generic_release = read(".github/workflows/betterdesk-support-generic-release.yml")
-require(
+# An instance profile must never ship inside a published package: it is added
+# per instance by the console at package time.
+if "Instance config found in out/" not in generic_pkg:
+    failures.append(
+        "scripts/package_support_generic.sh: must refuse a package that already "
+        "contains custom.txt; profiles are added per instance by the console"
+    )
+
+# The embedded per-customer workflows were retired: a Quick Support agent is a
+# released installer plus a signed profile, not a per-customer compilation.
+for retired in (
+    ".github/workflows/support-build.yml",
     ".github/workflows/betterdesk-support-generic-release.yml",
-    generic_release,
-    "DEPRECATED",
+):
+    if (ROOT / retired).exists():
+        failures.append(
+            f"{retired}: must not exist; Quick Support packages are built by the "
+            "console from the unified release, not by a per-customer workflow"
+        )
+
+# The unified release must still build and package the Support installers.
+require(
+    ".github/workflows/betterdesk-desktop-release.yml",
+    release,
+    "scripts/package_support_generic.sh",
 )
 
 if failures:

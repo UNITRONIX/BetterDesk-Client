@@ -311,6 +311,24 @@ jobs:
           path: raw/linux-aarch64
           merge-multiple: true
 
+      # RPMs let Fedora/RHEL/openSUSE users install with one command. Optional so
+      # a missing rpmbuild on the runner degrades to "not offered", not "no release".
+      - name: Download Support Linux RPMs x64
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-x86_64-rpms
+          path: raw/linux-rpms-x86_64
+          merge-multiple: true
+
+      - name: Download Support Linux RPMs ARM64
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-aarch64-rpms
+          path: raw/linux-rpms-aarch64
+          merge-multiple: true
+
       - name: Download Support Windows installers
         uses: actions/download-artifact@v4
         with:
@@ -455,23 +473,11 @@ jobs:
           BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED="${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED}" \
             python3 scripts/sign_release_manifest.py out/manifest.json out/manifest.sig
 
-      - name: Pack generator templates (clean binaries only)
+      - name: Validate release assets
         shell: bash
         run: |
           python3 scripts/test_release_download_table.py
-          python3 scripts/test_generator_contract.py
-          # macOS arm64 is optional (no runner); pack with --allow-missing so the
-          # Generator archive can ship without that leg.
-          python3 scripts/pack_generator_templates.py \
-            --dist-root dist \
-            --out dist/generator-templates \
-            --version "${VERSION}" \
-            --archive \
-            --allow-missing
-          python3 scripts/validate_generator_templates.py --root dist/generator-templates --allow-missing
-          cp dist/generator-templates-*.tar.gz dist/clean/
-          cp dist/generator-templates-*.tar.gz.sha256 dist/clean/
-          cp dist/generator-templates/manifest.json dist/clean/betterdesk-${VERSION}-generator-manifest.json
+          python3 scripts/validate_desktop_packaging.py
 
       - name: Write clean desktop manifest
         shell: bash
@@ -605,8 +611,6 @@ jobs:
           if [ -d dist/msi-template ]; then
             cp -a dist/msi-template/. dist/notes-assets/ || true
           fi
-          cp -f dist/generator-templates-*.tar.gz dist/notes-assets/ 2>/dev/null || true
-          cp -f dist/generator-templates-*.tar.gz.sha256 dist/notes-assets/ 2>/dev/null || true
 
           python3 scripts/generate_release_download_table.py \
             --product both \
@@ -634,7 +638,6 @@ jobs:
           staged = set()
           for pattern in ("dist/clean/*", "dist/msi-template/*", "dist/feed/*", "out/*"):
               staged.update(p.name for p in Path(".").glob(pattern) if p.is_file())
-          staged.update(p.name for p in Path(".").glob("dist/generator-templates-*.tar.gz*") if p.is_file())
 
           links = re.findall(r"\[[^\]]+\]\((https://github\.com/[^)\s]+)\)", notes)
           bad = []
@@ -674,8 +677,6 @@ jobs:
           files: |
             dist/clean/*
             dist/msi-template/*
-            dist/generator-templates-*.tar.gz
-            dist/generator-templates-*.tar.gz.sha256
             dist/feed/*
             out/*
         env:
