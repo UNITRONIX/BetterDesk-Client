@@ -157,9 +157,30 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
 
+      # Debian ships libyuv-dev with headers and libyuv.so but no pkg-config file,
+      # so `scrap`'s build script cannot resolve it under linux-pkg-config. The
+      # library is present; only the descriptor is missing. Generating it is the
+      # documented remedy and keeps the job free of a vcpkg bootstrap.
+      - name: Provide pkg-config descriptor for libyuv
+        run: |
+          # The pkgconfig directory itself may not exist on a bare runner.
+          sudo mkdir -p /usr/lib/x86_64-linux-gnu/pkgconfig
+          sudo tee /usr/lib/x86_64-linux-gnu/pkgconfig/libyuv.pc >/dev/null <<'EOF'
+          prefix=/usr
+          exec_prefix=${prefix}
+          libdir=${prefix}/lib/x86_64-linux-gnu
+          includedir=${prefix}/include
+
+          Name: libyuv
+          Description: YUV conversion and scaling library
+          Version: 0.0.1807
+          Libs: -L${libdir} -lyuv
+          Cflags: -I${includedir}
+          EOF
+          pkg-config --exists libyuv && echo "libyuv resolved via pkg-config"
+
       - name: Run library tests
-        # `--features linux-pkg-config` makes magnum-opus resolve libopus through
-        # pkg-config instead of requiring VCPKG_ROOT, which this job does not
-        # provision. Without it the build script panics with
-        # "Couldn't find VCPKG_ROOT" before any test runs.
+        # `--features linux-pkg-config` makes magnum-opus and scrap resolve their
+        # C libraries through pkg-config instead of requiring VCPKG_ROOT, which
+        # this job does not provision.
         run: cargo test --lib --features linux-pkg-config
