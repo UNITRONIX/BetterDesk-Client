@@ -143,3 +143,32 @@ cd BetterDesk-Client
 cargo audit                 # full advisory list
 cargo audit --json | jq '.vulnerabilities.count'
 ```
+
+## Formatting and Clippy gates
+
+`Client Security & Tests` runs both gates, and both are still advisory
+(`continue-on-error`) because the inherited upstream code has a large backlog:
+
+| Gate | Backlog | Behaviour |
+|---|---|---|
+| `rustfmt --check` | ~46 files / 211 hunks (mostly upstream, e.g. `src/server/drm_capturer.rs`) | Checks only the Rust files the push changed |
+| `cargo clippy` | ~700 diagnostics (e.g. 82 in `src/platform/windows.rs`) | Fails only on diagnostics covering lines the push added |
+
+Both scopes exist because the alternatives do not work here:
+
+- `cargo fmt --all` cannot run at all. `src/ui/inline.rs` is produced by
+  `res/inline-sciter.py` and gitignored, so rustfmt aborts with
+  `failed to resolve mod 'inline'` before checking anything.
+- `clippy -D warnings` on the crate would require a large refactor of upstream
+  code, which competes with every future upstream merge. Recording ~700 lints as
+  `#[allow]` would just hide them. Several built-in correctness lints are also
+  `deny` by default, so Clippy exits non-zero on this tree no matter what. The
+  gate therefore reads the JSON report instead of the exit code. Compilation is
+  covered by the blocking `cargo test` job.
+
+So the gates keep the signal that prevents new debt (no new unformatted code, no
+new lints on added lines) without demanding a clean-up nobody has scheduled.
+`hbb_common` is excluded on purpose: it is a submodule with its own repository
+and its own backlog.
+
+Tighten each gate to a blocking, crate-wide check once its backlog reaches zero.

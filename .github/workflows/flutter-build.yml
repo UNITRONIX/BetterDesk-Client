@@ -166,6 +166,49 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Provide unzip for the Flutter action
+        # Git for Windows 2.56.1.windows.2 dropped unzip.exe (git-for-windows/git#6585), and the
+        # runner image win22/20261207 ships it, so subosito/flutter-action's `unzip -q -o ... -d`
+        # fails with "command not found" and leaves the SDK unextracted. Windows' bundled bsdtar
+        # reads zip archives, so a small shim keeps the action working on x64 and arm64 runners
+        # without a package install.
+        shell: bash
+        run: |
+          test -x /c/Windows/System32/tar.exe
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          dest=""
+          archive=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift 2 ;;
+              -q|-o|-n|-f) shift ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          if [ -z "$archive" ] || [ -z "$dest" ]; then
+            echo "unzip shim: expected <archive> -d <dir>, got: $*" >&2
+            exit 2
+          fi
+          # bsdtar is a native binary, so hand it Windows paths rather than MSYS ones.
+          to_win() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
+          archive="$(to_win "$archive")"
+          dest="$(to_win "$dest")"
+          mkdir -p "$dest"
+          exec /c/Windows/System32/tar.exe -xf "$archive" -C "$dest"
+          SHIM
+          chmod +x "$RUNNER_TEMP/bin/unzip"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # Smoke-test the shim on a real zip before the ~30min build can fail on it.
+          probe="$(cd "$RUNNER_TEMP" && pwd -W)/unzip-probe"
+          rm -rf "$probe" && mkdir -p "$probe/src"
+          printf 'ok' > "$probe/src/probe.txt"
+          /c/Windows/System32/tar.exe --format=zip -cf "$probe/probe.zip" -C "$probe/src" probe.txt
+          "$RUNNER_TEMP/bin/unzip" -q -o "$probe/probe.zip" -d "$probe/out"
+          test -f "$probe/out/probe.txt"
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
@@ -529,6 +572,12 @@ jobs:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
+    # The arm64 leg is allowed to fail until a `macos-15` runner is confirmed to
+    # be assigned and to build this Flutter/Xcode combination. Before this, the
+    # leg died instantly on the retired `macos-14` label and took the whole run
+    # down; keeping it non-blocking means a real arm64 regression still shows up
+    # in the job list without blocking every other platform's release.
+    continue-on-error: ${{ matrix.job.arch == 'aarch64' }}
     strategy:
       fail-fast: false
       matrix:
@@ -542,7 +591,8 @@ jobs:
             }
           - {
               target: aarch64-apple-darwin,
-              os: macos-14,
+              # macos-14 was retired on 2026-11-02; macos-15 is the arm64 replacement.
+              os: macos-15,
               # extra-build-args: "--disable-flutter-texture-render", # disable this for mac, because we see a lot of users reporting flickering both on arm and x64, and we can not confirm if texture rendering has better performance if htere is no vram, https://github.com/rustdesk/rustdesk/issues/6296
               extra-build-args: "--screencapturekit",
               arch: aarch64,
