@@ -572,6 +572,11 @@ jobs:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
+    # A healthy macOS build takes 33-50 min. Without a limit, a hung `brew install`
+    # keeps the job (and the release) waiting for the 6h default. Ending it as
+    # `cancelled` instead feeds the packaging tolerance for an unassigned/failed-to-
+    # run macOS leg, so the Windows and Linux artifacts still ship.
+    timeout-minutes: 90
     # The arm64 leg is allowed to fail until a `macos-15` runner is confirmed to
     # be assigned and to build this Flutter/Xcode combination. Before this, the
     # leg died instantly on the retired `macos-14` label and took the whole run
