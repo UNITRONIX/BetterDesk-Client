@@ -3855,4 +3855,117 @@ mod tests {
         assert_eq!(combined_mask & MOUSE_TYPE_MASK, MOUSE_TYPE_DOWN);
         assert_eq!(combined_mask >> 3, MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT);
     }
+
+    /// Guards HARD_SETTINGS across tests that apply a custom client profile.
+    static CUSTOM_CLIENT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct HardSettingsRestoreGuard(HashMap<String, String>);
+
+    impl HardSettingsRestoreGuard {
+        fn new() -> Self {
+            Self(config::HARD_SETTINGS.read().unwrap().clone())
+        }
+    }
+
+    impl Drop for HardSettingsRestoreGuard {
+        fn drop(&mut self) {
+            *config::HARD_SETTINGS.write().unwrap() = self.0.clone();
+        }
+    }
+
+    /// Sign a custom-client profile the way the panel does: base64(sig || json).
+    fn sign_custom_client_profile(profile: &str, sk: &sign::SecretKey) -> String {
+        let signed = sign::sign(profile.as_bytes(), sk);
+        encode64(signed)
+    }
+
+    /// A signed profile carrying `conn-type: incoming` must put the binary into
+    /// permanent incoming-only mode. This is the contract the Quick Support
+    /// packaging path relies on: the panel signs a profile at runtime instead of
+    /// rebuilding the client, so `custom.txt` has to reach HARD_SETTINGS.
+    #[test]
+    fn signed_custom_client_profile_enables_incoming_only() {
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = HardSettingsRestoreGuard::new();
+
+        let (pk, sk) = sign::gen_keypair();
+        let profile = r#"{"app-name":"BetterDesk Quick Support","conn-type":"incoming","disable-settings":"Y","override-settings":{"custom-rendezvous-server":"desk.example.com","relay-server":"desk.example.com","api-server":"https://desk.example.com","key":"test-key"}}"#;
+
+        read_custom_client_with_key(&sign_custom_client_profile(profile, &sk), &encode64(pk.0));
+
+        assert!(
+            config::is_permanent_incoming_only(),
+            "signed conn-type:incoming did not reach HARD_SETTINGS"
+        );
+        assert!(config::is_incoming_only(), "incoming-only mode not active");
+        assert_eq!(
+            config::HARD_SETTINGS
+                .read()
+                .unwrap()
+                .get("conn-type")
+                .map(String::as_str),
+            Some("incoming")
+        );
+        assert_eq!(
+            config::HARD_SETTINGS
+                .read()
+                .unwrap()
+                .get("disable-settings")
+                .map(String::as_str),
+            Some("Y")
+        );
+        // Server settings land in the override map, not HARD_SETTINGS.
+        assert_eq!(
+            config::OVERWRITE_SETTINGS
+                .read()
+                .unwrap()
+                .get("custom-rendezvous-server")
+                .map(String::as_str),
+            Some("desk.example.com")
+        );
+    }
+
+    /// A profile signed by a different key must be rejected and must not upgrade
+    /// the binary's mode. Without this, anyone who can drop a custom.txt beside
+    /// the executable could turn a Quick Support agent into a full client.
+    #[test]
+    fn custom_client_profile_with_wrong_key_is_rejected() {
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = HardSettingsRestoreGuard::new();
+
+        let (trusted_pk, _trusted_sk) = sign::gen_keypair();
+        let (_other_pk, attacker_sk) = sign::gen_keypair();
+        let profile = r#"{"conn-type":"incoming"}"#;
+
+        read_custom_client_with_key(
+            &sign_custom_client_profile(profile, &attacker_sk),
+            &encode64(trusted_pk.0),
+        );
+
+        assert!(
+            !config::is_permanent_incoming_only(),
+            "profile signed by an untrusted key was applied"
+        );
+        assert!(config::HARD_SETTINGS
+            .read()
+            .unwrap()
+            .get("conn-type")
+            .is_none());
+    }
+
+    /// Release builds must ignore a plain, unsigned profile: `apply_custom_client_map`
+    /// is only reachable for `{`-prefixed input behind `debug_assertions`.
+    #[test]
+    fn unsigned_custom_client_profile_is_ignored_in_release() {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = HardSettingsRestoreGuard::new();
+
+        let (pk, _sk) = sign::gen_keypair();
+        read_custom_client_with_key(r#"{"conn-type":"incoming"}"#, &encode64(pk.0));
+
+        assert!(!config::is_permanent_incoming_only());
+    }
 }
