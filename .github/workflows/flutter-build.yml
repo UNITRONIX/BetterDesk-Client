@@ -677,13 +677,32 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
-          brew install llvm create-dmg
+          brew install create-dmg
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
           if command -v pkg-config &>/dev/null; then
               echo "pkg-config is already installed"
           else
               brew install pkg-config
           fi
+
+      - name: Install LLVM (best effort)
+        # Nothing in this workflow consumes this LLVM: `create-dmg` above is the only
+        # package the build actually calls, and `clang` comes from the Xcode
+        # toolchain. It is installed for parity with upstream, best effort: on
+        # `macos-15-intel` Homebrew has no bottle and builds LLVM from source, which
+        # ran for 15+ minutes and used to block the whole release. Capping it means a
+        # slow or missing LLVM no longer costs the leg its artifacts.
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install llvm || {
+            echo "::warning::brew install llvm failed or timed out; continuing with the Xcode clang"
+            exit 0
+          }
 
       - name: Install NASM
         run: |
