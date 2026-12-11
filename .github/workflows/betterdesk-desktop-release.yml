@@ -166,6 +166,10 @@ jobs:
       upload-tag: desktop-${{ needs.prepare.outputs.tag_name }}
       version: ${{ needs.prepare.outputs.version }}
       msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      # Dev pushes skip the macOS arm64 legs: GitHub regularly fails to assign a
+      # macos-15 runner, the leg is cancelled, and a cancelled leg makes the run (and
+      # the badge) red even with continue-on-error. Stable releases still build it.
+      macos-arm64: ${{ needs.prepare.outputs.is_dev != 'true' }}
       generic-support: false
     secrets: inherit
 
@@ -178,6 +182,7 @@ jobs:
       upload-tag: support-${{ needs.prepare.outputs.tag_name }}
       version: ${{ needs.prepare.outputs.version }}
       msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      macos-arm64: ${{ needs.prepare.outputs.is_dev != 'true' }}
       generic-support: true
     secrets: inherit
 

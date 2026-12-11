@@ -36,6 +36,10 @@ on:
         description: "Windows MSI revision for repeated development builds"
         type: string
         default: "0"
+      macos-arm64:
+        description: "Build the macOS arm64 legs. Off for dev pushes: GitHub often fails to assign a macos-15 runner, and a cancelled leg turns the run red."
+        type: boolean
+        default: true
 
 env:
   # Keep 1.75 on desktop Flutter/Windows (ABI / historical constraints from upstream).
@@ -568,10 +572,39 @@ jobs:
 
       # GitHub Release is published only by betterdesk-desktop-release.yml.
 
+  macos-matrix:
+    name: Select macOS legs
+    runs-on: ubuntu-22.04
+    needs: [generate-bridge]
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - id: select
+        # Dev pushes skip the arm64 leg. GitHub frequently fails to assign a
+        # `macos-15` runner ("not acquired by Runner of type hosted"), the leg is
+        # cancelled, and GitHub counts a cancelled leg as a failure even with
+        # `continue-on-error` — so the whole run, and the badge, went red while every
+        # other platform shipped. main and tags still build it, which is where the
+        # arm64 artifact actually matters.
+        #
+        # Built here rather than with matrix `exclude`/job `if` because neither can
+        # read both `inputs` and `matrix` at once.
+        run: |
+          set -euo pipefail
+          intel='{"target":"x86_64-apple-darwin","os":"macos-15-intel","vcpkg-triplet":"x64-osx","extra-build-args":"","arch":"x86_64"}'
+          arm='{"target":"aarch64-apple-darwin","os":"macos-15","vcpkg-triplet":"arm64-osx","extra-build-args":"--screencapturekit","arch":"aarch64"}'
+          if [ "${{ inputs.macos-arm64 }}" = "false" ]; then
+            echo "Skipping macOS arm64 for this run."
+            echo "jobs={\"job\":[${intel}]}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Building both macOS legs."
+            echo "jobs={\"job\":[${intel},${arm}]}" >> "${GITHUB_OUTPUT}"
+          fi
+
   build-for-macOS:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
-    needs: [generate-bridge]
+    needs: [macos-matrix]
     # A healthy macOS build takes 33-50 min. Without a limit, a hung `brew install`
     # keeps the job (and the release) waiting for the 6h default. Ending it as
     # `cancelled` instead feeds the packaging tolerance for an unassigned/failed-to-
@@ -585,24 +618,7 @@ jobs:
     continue-on-error: ${{ matrix.job.arch == 'aarch64' }}
     strategy:
       fail-fast: false
-      matrix:
-        job:
-          - {
-              target: x86_64-apple-darwin,
-              os: macos-15-intel, #macos-latest or macos-14 use M1 now, https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners/about-github-hosted-runners#:~:text=14%20GB-,macos%2Dlatest%20or%20macos%2D14,-The%20macos%2Dlatestlabel
-              extra-build-args: "",
-              arch: x86_64,
-              vcpkg-triplet: x64-osx,
-            }
-          - {
-              target: aarch64-apple-darwin,
-              # macos-14 was retired on 2026-11-02; macos-15 is the arm64 replacement.
-              os: macos-15,
-              # extra-build-args: "--disable-flutter-texture-render", # disable this for mac, because we see a lot of users reporting flickering both on arm and x64, and we can not confirm if texture rendering has better performance if htere is no vram, https://github.com/rustdesk/rustdesk/issues/6296
-              extra-build-args: "--screencapturekit",
-              arch: aarch64,
-              vcpkg-triplet: arm64-osx,
-            }
+      matrix: ${{ fromJSON(needs.macos-matrix.outputs.jobs) }}
     steps:
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
