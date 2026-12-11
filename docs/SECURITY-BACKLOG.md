@@ -87,12 +87,54 @@ pipeline; needs runtime verification on all platforms.
 
 `RUSTSEC-2025-0040`. No patched version published. Linux-only user lookup.
 
+### curve25519-dalek 4.1.3 — 1 advisory (added 2026-12-11)
+
+`RUSTSEC-2026-0620` (scalar multiplication bug in the AVX-512 backend). Fixed in
+5.1.0, which requires `x25519-dalek 3`. Our `webrtc 0.14` pins `dtls 0.13`, which
+pins `x25519-dalek 2.x`. Closing this means upgrading the whole WebRTC/DTLS stack
+and re-verifying session establishment, DTLS handshakes, and hardware codecs.
+
+Not assessed for reachability from this client: whether the AVX-512 backend is
+selected depends on the build features and the host CPU, and confirming that was
+out of scope for this change. It uses `curve25519-dalek` through the WebRTC stack.
+
+**Needs:** a dedicated WebRTC upgrade PR.
+### url 2.5.2 — 1 advisory (added 2026-12-11)
+
+`RUSTSEC-2026-0592` (stack overflow in `Url::origin()` on nested `blob:` URLs).
+Fixed in 2.5.9. Tried and reverted: 2.5.9 pulls `icu 2.4`, whose crates declare
+`rust-version = "1.88"`, while CI builds with 1.85. Cargo refuses before compiling:
+
+```
+error: rustc 1.85.1 is not supported by the following packages:
+  icu_collections@2.4.0 requires rustc 1.88
+  ...
+```
+
+The parsing path that overflows (`blob:` URLs nested deeply inside `origin()`) was
+not traced through this client's call sites, so reachability is unconfirmed.
+
+**Needs:** a toolchain bump to 1.88+, then a one-line lockfile update.
+
 ## What is deliberately not done
 
 - No toolchain bump. It changes the build ABI on Windows, Linux, macOS, ARM64
   and cannot be validated from one machine.
 - No semver-major crypto/URL/audio dependency jumps bundled into a cleanup
   change. Those need their own PRs with runtime testing.
+
+## Lockfile updates in the 2026-12-11 pass
+
+Three advisories from the November/December advisory-database update were fixed
+by lockfile-only bumps, no source changes:
+
+| Crate | From | To | Advisory |
+|---|---|---|---|
+| serde_json | 1.0.118 | 1.0.157 | `RUSTSEC-2026-0650`, `RUSTSEC-2026-0659` |
+| libz-sys | 1.1.31 | 1.1.33 | `RUSTSEC-2026-0544` |
+
+Verified with `cargo build --lib`, `cargo test --lib custom_client`, and
+`cargo audit --file Cargo.lock`.
 
 ## How to re-check
 

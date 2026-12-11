@@ -104,12 +104,16 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
+          # gstreamer-sys is a hard dependency of the media stack; without its dev
+          # headers its build script aborts before a single test runs, which is why
+          # this job failed on every run since it was added.
           sudo apt-get install -y --no-install-recommends \
             clang libxdo-dev libgtk-3-dev libasound2-dev libpulse-dev \
             libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxfixes-dev libxrandr-dev libxi-dev libxtst-dev \
             libdbus-1-dev libopus-dev libvpx-dev libaom-dev \
-            libyuv-dev libssl-dev pkg-config protobuf-compiler
+            libyuv-dev libssl-dev pkg-config protobuf-compiler \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
@@ -130,12 +134,16 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
+          # gstreamer-sys is a hard dependency of the media stack; without its dev
+          # headers its build script aborts before a single test runs, which is why
+          # this job failed on every run since it was added.
           sudo apt-get install -y --no-install-recommends \
             clang libxdo-dev libgtk-3-dev libasound2-dev libpulse-dev \
             libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxfixes-dev libxrandr-dev libxi-dev libxtst-dev \
             libdbus-1-dev libopus-dev libvpx-dev libaom-dev \
-            libyuv-dev libssl-dev pkg-config protobuf-compiler
+            libyuv-dev libssl-dev pkg-config protobuf-compiler \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
