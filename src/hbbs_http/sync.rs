@@ -101,6 +101,7 @@ fn start_initial_client_bootstrap() {
             );
             crate::hbbs_http::betterdesk::preflight_telemetry_key().await;
             crate::hbbs_http::betterdesk::sync_client_branding().await;
+            crate::hbbs_http::betterdesk::sync_instance_key().await;
             crate::hbbs_http::betterdesk::sync_device_enrollment().await;
         });
     });

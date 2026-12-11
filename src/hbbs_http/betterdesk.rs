@@ -24,6 +24,12 @@ use super::create_http_client_async_with_url;
 mod instance_enrollment;
 pub(crate) use instance_enrollment::enabled as uses_instance_enrollment;
 
+mod instance_keys;
+pub(crate) use instance_keys::{pinned_profile_key, sync_instance_key};
+
+mod instance_key_bootstrap;
+pub(crate) use instance_key_bootstrap::apply_bootstrap as apply_instance_key_bootstrap;
+
 /// Product marker sent as `device_type` / `client_product` (legacy CDAP-safe).
 pub const CLIENT_PRODUCT: &str = config::BETTERDESK_CLIENT_PRODUCT;
 

@@ -2775,6 +2775,17 @@ pub fn load_custom_client() {
         enable_hybrid_connection_mode_default();
         return;
     };
+
+    // Pin the instance signing key before reading the profile. The profile is
+    // verified with that key, and the key cannot come from the network at this
+    // point, so a Quick Support package carries it in a small attested file.
+    // A full client has no such file and keeps the compiled-in key.
+    match crate::hbbs_http::betterdesk::apply_instance_key_bootstrap(&path) {
+        Ok(true) => {}
+        Ok(false) => {}
+        Err(err) => log::warn!("{err}"),
+    }
+
     #[cfg(target_os = "macos")]
     let path = path.join("../Resources");
     let path = path.join("custom.txt");
@@ -2880,7 +2891,36 @@ pub fn get_dst_align_rgba() -> usize {
 
 pub fn read_custom_client(config: &str) {
     const BETTERDESK_KEY: &str = include_str!("../res/betterdesk/custom-client-signing.pub");
+
+    // Prefer the pinned per-instance key: a Quick Support profile is signed by
+    // the instance that built it, and only that instance's key is meaningful.
+    // The compiled-in key remains as a fallback so packages issued before key
+    // pinning existed keep working.
+    if let Some(pk) = crate::hbbs_http::betterdesk::pinned_profile_key() {
+        if let Some(verified) = try_read_custom_client_with_pubkey(config, &pk) {
+            apply_custom_client_map(&verified);
+            return;
+        }
+        log::debug!("profile did not verify with the pinned instance key; trying the build key");
+    }
+
     read_custom_client_with_key(config, BETTERDESK_KEY);
+}
+
+/// Verify `config` against one public key and return the payload on success.
+///
+/// Returns None (without logging an error) when the payload does not verify, so
+/// a caller can try another key before deciding the profile is invalid.
+fn try_read_custom_client_with_pubkey(
+    config: &str,
+    pk: &hbb_common::sodiumoxide::crypto::sign::PublicKey,
+) -> Option<Vec<u8>> {
+    let config = config.trim();
+    if config.is_empty() || config.starts_with('{') {
+        return None;
+    }
+    let data = decode64(config).ok()?;
+    hbb_common::sodiumoxide::crypto::sign::verify(&data, pk).ok()
 }
 
 fn read_custom_client_with_key(config: &str, key: &str) {
