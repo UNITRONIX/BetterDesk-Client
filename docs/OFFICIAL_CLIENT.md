@@ -111,11 +111,20 @@ Stałe: `UPSTREAM_*` / `FORK_REPO_URL` / `LICENSE_*` w [`libs/hbb_common/src/con
 ### Generowanie kluczy podpisujących
 
 ```bash
-python scripts/generate_custom_client_signing_key.py
-python scripts/sign_custom_client_config.py examples/betterdesk-custom.example.json > custom.txt
+python scripts/new_custom_client_signing_pair.py
+python scripts/verify_signing_key_pair.py --seed <plik-seeda>
+python scripts/sign_custom_client_config.py examples/betterdesk-custom.example.json --seed <plik-seeda> > custom.txt
 ```
 
-Seed (`*.seed`) jest prywatny — trafia do panelu Generatora (jak Support Agent `bundleSigningKey`), **nie** do publicznych mirrorów.
+Skrypt zapisuje **publiczny** klucz do `res/betterdesk/` (do commita) i **prywatny** seed
+poza drzewem repo (`%LOCALAPPDATA%\BetterDesk\QS-signing\` na Windows). Seed nigdy nie
+wchodzi do gita — `*.seed` jest ignorowany. Wcześniejszy `custom-client-signing.seed.example`
+został usunięty: trafił na produkcyjną konsolę, więc klucz wymieniono.
+
+Po wygenerowaniu przebuduj klienta, żeby `include_str!` wkompilował nowy `.pub`, i wgraj
+seed na konsolę (`BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED` lub `<dataDir>/custom-client-signing.seed`).
+Przed zaufaniem konsoli sprawdź parę skryptem `verify_signing_key_pair.py` — niezgodny seed
+daje profile, które klient po cichu odrzuca.
 
 ### Przykład `default-settings` (user może zmienić Network)
 

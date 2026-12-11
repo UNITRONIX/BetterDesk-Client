@@ -1,24 +1,43 @@
 # BetterDesk `custom.txt` signing
 
-Used by the official desktop client and the web panel **Support Generator**.
+Used by the official desktop client and the web panel **Quick Support**.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `custom-client-signing.pub` | NaCl/Ed25519 public key embedded in the client (`read_custom_client`) |
-| `custom-client-signing.seed` | **Private** 32-byte seed (base64). Create with the script; do not publish |
-| `custom-client-signing.seed.example` | Lab/RFC test seed matching the committed `.pub` — **replace before production** |
+| `custom-client-signing.pub` | Public key embedded in the client (`read_custom_client`). Safe to commit |
+| `custom-client-signing.seed` | **Private** 32-byte seed (base64). Never committed (`*.seed` is ignored) |
+
+There is deliberately no example seed in this directory. An earlier
+`custom-client-signing.seed.example` was committed "for tests", ended up
+installed on a production console, and had to be rotated: anything in this
+public repository is public, and a publicly known signing seed lets anyone mint
+a profile a release client accepts.
 
 ## Generate keys
 
 ```bash
-python scripts/generate_custom_client_signing_key.py
+python scripts/new_custom_client_signing_pair.py
 ```
 
-Requires `pynacl`. After generation, rebuild the client so `include_str!` picks up the new `.pub`.
+Writes the public key into this directory (commit it) and the private seed
+outside the tree: `%LOCALAPPDATA%\BetterDesk\QS-signing\` on Windows,
+`~/.local/share/betterdesk/qs-signing/` elsewhere. Requires `pynacl`.
 
-**Production:** do not ship the example seed. Generate a fresh pair, embed the new `.pub` in Client releases, and store the `.seed` only on the BetterDesk console Generator module (`data/modules/betterdesk-support-generator/`).
+After generating, rebuild the client so `include_str!` picks up the new `.pub`,
+then install the seed on the console (`BETTERDESK_CUSTOM_CLIENT_SIGNING_SEED` or
+`<dataDir>/custom-client-signing.seed`) and restart the panel.
+
+## Prove the pair matches
+
+```bash
+python scripts/verify_signing_key_pair.py --seed <path-to-seed>
+```
+
+Run this before trusting a console to issue agents. A seed that does not derive
+the embedded public key produces profiles every release client silently
+discards, and the panel has no other way to notice.
 
 ## `custom.txt` formats
 

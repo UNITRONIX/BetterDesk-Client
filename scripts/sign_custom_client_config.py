@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Sign a BetterDesk custom-client JSON for custom.txt (Generator bake-in).
+"""Sign a BetterDesk custom-client JSON for custom.txt (Quick Support).
 
 Usage:
   python scripts/sign_custom_client_config.py path/to/config.json > custom.txt
+  python scripts/sign_custom_client_config.py config.json --seed /secure/path/seed > custom.txt
 
-Reads seed from res/betterdesk/custom-client-signing.seed
+Reads the seed from the console key location by default
+(%LOCALAPPDATA%\\BetterDesk\\QS-signing on Windows,
+~/.local/share/betterdesk/qs-signing elsewhere) — never from the repository.
 Requires: pip install pynacl
 """
 
@@ -14,8 +17,17 @@ import argparse
 import base64
 import binascii
 import json
+import os
 import sys
 from pathlib import Path
+
+
+def default_seed_dir() -> Path:
+    """Private seed location, outside the repository."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "BetterDesk" / "QS-signing"
+    return Path.home() / ".local" / "share" / "betterdesk" / "qs-signing"
 
 
 def main() -> int:
@@ -24,10 +36,7 @@ def main() -> int:
     parser.add_argument(
         "--seed",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "res"
-        / "betterdesk"
-        / "custom-client-signing.seed",
+        default=default_seed_dir() / "custom-client-signing.seed",
     )
     args = parser.parse_args()
 
@@ -39,7 +48,8 @@ def main() -> int:
 
     if not args.seed.is_file() or not args.seed.read_text(encoding="utf-8").strip():
         print(
-            f"Missing signing seed at {args.seed}. Run generate_custom_client_signing_key.py first.",
+            f"Missing signing seed at {args.seed}. "
+            "Run scripts/new_custom_client_signing_pair.py first.",
             file=sys.stderr,
         )
         return 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that the committed example seed matches the embedded public key.
+"""Verify that a signing seed derives the public key embedded in clients.
 
 `read_custom_client()` in `src/common.rs` embeds `custom-client-signing.pub`
 at compile time and rejects any `custom.txt` whose signature does not verify
@@ -7,9 +7,9 @@ against it. A seed that does not derive that exact key cannot sign a profile
 any release client will accept — the failure is silent at signing time and only
 shows up as "Failed to verify custom client config signature" in the client log.
 
-This check exists because the files drifted: `custom-client-signing.seed.example`
-derived a different public key than the committed `.pub` while the README still
-claimed they matched.
+This check exists because the files drifted: the committed example seed derived
+a different public key than the committed `.pub` while the README still claimed
+they matched, and that example seed was then used on a live console.
 
 Usage:
     python scripts/verify_signing_key_pair.py
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import os
 import sys
 from pathlib import Path
 
@@ -71,9 +72,22 @@ def load_public_key(path: Path) -> bytes | None:
     return key
 
 
+def default_seed_dir() -> Path:
+    """Private seed location, outside the repository."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "BetterDesk" / "QS-signing"
+    return Path.home() / ".local" / "share" / "betterdesk" / "qs-signing"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=Path, default=DEFAULT_DIR / "custom-client-signing.seed.example")
+    parser.add_argument(
+        "--seed",
+        type=Path,
+        default=default_seed_dir() / "custom-client-signing.seed",
+        help="Private seed to check. Defaults to the console key location.",
+    )
     parser.add_argument("--pub", type=Path, default=DEFAULT_DIR / "custom-client-signing.pub")
     args = parser.parse_args()
 
