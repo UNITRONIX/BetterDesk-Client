@@ -1238,10 +1238,7 @@ pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String>
         ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
         ["UNITRONIX", "BetterDesk-Client", "releases", "tag", release_id] => *release_id,
         ["UNITRONIX", "BetterDesk-Client", "releases", "tag", release_id, ""] => *release_id,
-        _ => bail!(
-            "Update URL is not a known release tag URL: {}",
-            update_url
-        ),
+        _ => bail!("Update URL is not a known release tag URL: {}", update_url),
     };
     if release_id.is_empty()
         || release_id == "."
@@ -1426,7 +1423,7 @@ fn get_api_server_(api: String, custom: String) -> String {
         return api.to_owned();
     }
     let s0 = get_custom_rendezvous_server(custom);
-        if !s0.is_empty() {
+    if !s0.is_empty() {
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
             return format!("http://{}:{}", s, config::RENDEZVOUS_PORT - 2);
@@ -2683,10 +2680,11 @@ pub fn get_display_app_name() -> String {
     }
 
     let settings = config::HARD_SETTINGS.read().unwrap();
-    format_support_display_name(settings.get("agent-name").map_or_else(
-        || support_name_suffix(&app_name),
-        String::as_str,
-    ))
+    format_support_display_name(
+        settings
+            .get("agent-name")
+            .map_or_else(|| support_name_suffix(&app_name), String::as_str),
+    )
 }
 
 #[cfg(any(feature = "flutter", windows))]
@@ -2707,7 +2705,11 @@ fn format_support_display_name(name: &str) -> String {
         }
         _ => name,
     };
-    let label: String = suffix.chars().filter(|ch| !ch.is_control()).take(120).collect();
+    let label: String = suffix
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(120)
+        .collect();
     let label = label.trim();
     if label.is_empty() || label.eq_ignore_ascii_case("BetterDesk") {
         "BetterDesk".to_owned()
@@ -2719,7 +2721,10 @@ fn format_support_display_name(name: &str) -> String {
 /// Returns true for the GitHub-built generic Support Agent. It is permanently
 /// incoming-only, but receives its server endpoints during first-run pairing.
 pub fn is_generic_support_client() -> bool {
-    matches!(GENERIC_SUPPORT_BUILD.map(str::trim), Some("1" | "true" | "yes"))
+    matches!(
+        GENERIC_SUPPORT_BUILD.map(str::trim),
+        Some("1" | "true" | "yes")
+    )
 }
 
 /// Loads the signed Support configuration compiled into this binary.
@@ -3699,6 +3704,12 @@ mod tests {
 
     #[test]
     fn test_get_tcp_proxy_addr_normalizes_bare_ipv6_host() {
+        // A custom-client profile applied by another test would leave
+        // `custom-rendezvous-server` in OVERWRITE_SETTINGS, which outranks the value
+        // set below. Take the same lock and restore the same maps.
+        let _lock = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _settings = SettingsRestoreGuard::new();
+
         struct RestoreCustomRendezvousServer(String);
 
         impl Drop for RestoreCustomRendezvousServer {
@@ -3900,20 +3911,36 @@ mod tests {
         assert_eq!(combined_mask >> 3, MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT);
     }
 
-    /// Guards HARD_SETTINGS across tests that apply a custom client profile.
+    /// Guards every settings map across tests that apply a custom client profile.
     static CUSTOM_CLIENT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-    struct HardSettingsRestoreGuard(HashMap<String, String>);
+    /// Restores the three global settings maps a custom-client profile mutates.
+    ///
+    /// `read_custom_client_with_key` writes `HARD_SETTINGS` and `OVERWRITE_SETTINGS`,
+    /// and `OVERWRITE_SETTINGS` wins in `Config::get_option`. Tests share one process,
+    /// so a test that leaks the override map poisons unrelated tests that read the
+    /// same key (e.g. `test_get_tcp_proxy_addr_normalizes_bare_ipv6_host`).
+    struct SettingsRestoreGuard {
+        hard: HashMap<String, String>,
+        overwrite: HashMap<String, String>,
+        defaults: HashMap<String, String>,
+    }
 
-    impl HardSettingsRestoreGuard {
+    impl SettingsRestoreGuard {
         fn new() -> Self {
-            Self(config::HARD_SETTINGS.read().unwrap().clone())
+            Self {
+                hard: config::HARD_SETTINGS.read().unwrap().clone(),
+                overwrite: config::OVERWRITE_SETTINGS.read().unwrap().clone(),
+                defaults: config::DEFAULT_SETTINGS.read().unwrap().clone(),
+            }
         }
     }
 
-    impl Drop for HardSettingsRestoreGuard {
+    impl Drop for SettingsRestoreGuard {
         fn drop(&mut self) {
-            *config::HARD_SETTINGS.write().unwrap() = self.0.clone();
+            *config::HARD_SETTINGS.write().unwrap() = self.hard.clone();
+            *config::OVERWRITE_SETTINGS.write().unwrap() = self.overwrite.clone();
+            *config::DEFAULT_SETTINGS.write().unwrap() = self.defaults.clone();
         }
     }
 
@@ -3930,7 +3957,7 @@ mod tests {
     #[test]
     fn signed_custom_client_profile_enables_incoming_only() {
         let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
-        let _restore = HardSettingsRestoreGuard::new();
+        let _restore = SettingsRestoreGuard::new();
 
         let (pk, sk) = sign::gen_keypair();
         let profile = r#"{"app-name":"BetterDesk Quick Support","conn-type":"incoming","disable-settings":"Y","override-settings":{"custom-rendezvous-server":"desk.example.com","relay-server":"desk.example.com","api-server":"https://desk.example.com","key":"test-key"}}"#;
@@ -3975,7 +4002,7 @@ mod tests {
     #[test]
     fn custom_client_profile_with_wrong_key_is_rejected() {
         let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
-        let _restore = HardSettingsRestoreGuard::new();
+        let _restore = SettingsRestoreGuard::new();
 
         let (trusted_pk, _trusted_sk) = sign::gen_keypair();
         let (_other_pk, attacker_sk) = sign::gen_keypair();
@@ -4005,7 +4032,7 @@ mod tests {
             return;
         }
         let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
-        let _restore = HardSettingsRestoreGuard::new();
+        let _restore = SettingsRestoreGuard::new();
 
         let (pk, _sk) = sign::gen_keypair();
         read_custom_client_with_key(r#"{"conn-type":"incoming"}"#, &encode64(pk.0));
