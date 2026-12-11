@@ -272,18 +272,6 @@ jobs:
           path: dist-raw/windows-installers
           merge-multiple: true
 
-      - name: Download Support Windows unsigned
-        uses: actions/download-artifact@v4
-        with:
-          name: support-rustdesk-unsigned-windows-x86_64
-          path: raw/windows-x86_64
-
-      - name: Download Support Windows ARM64
-        uses: actions/download-artifact@v4
-        with:
-          name: support-rustdesk-unsigned-windows-aarch64
-          path: raw/windows-aarch64
-
       - name: Download Support macOS Intel
         uses: actions/download-artifact@v4
         with:
@@ -454,15 +442,6 @@ jobs:
           BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED }}
         run: |
           set -euo pipefail
-          # download-artifact may nest the unsigned tree one level deeper
-          for arch in x86_64 aarch64; do
-            if [ -d "raw/windows-${arch}/rustdesk" ] && [ ! -f "raw/windows-${arch}/betterdesk.exe" ] && [ ! -f "raw/windows-${arch}/rustdesk.exe" ]; then
-              shopt -s dotglob
-              mv "raw/windows-${arch}/rustdesk"/* "raw/windows-${arch}/"
-              rmdir "raw/windows-${arch}/rustdesk" 2>/dev/null || true
-              shopt -u dotglob
-            fi
-          done
           chmod +x scripts/package_support_generic.sh
           SOURCE_COMMIT="${SOURCE_COMMIT}" bash scripts/package_support_generic.sh
           if [ -z "${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED:-}" ]; then
