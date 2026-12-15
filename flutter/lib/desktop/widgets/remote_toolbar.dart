@@ -365,11 +365,22 @@ class _ToolbarTheme {
                 BorderRadius.circular(_ToolbarTheme.menuBorderRadius))),
         padding: MaterialStateProperty.all(_ToolbarTheme.menuPadding),
       );
-  static final defaultMenuButtonStyle = ButtonStyle(
-    backgroundColor: MaterialStatePropertyAll(Colors.transparent),
-    padding: MaterialStatePropertyAll(EdgeInsets.zero),
-    overlayColor: MaterialStatePropertyAll(Colors.transparent),
-  );
+  // Toolbar chrome is a 32px slot; Material 3 menu buttons default much
+  // wider and paint into neighbors when constrained — that reads as a
+  // "jumbled" session bar (BetterDesk #583 / RustDesk-class overlap).
+  static ButtonStyle chromeButtonStyle({double? width}) {
+    final w = width ?? buttonSize;
+    return ButtonStyle(
+      backgroundColor: const MaterialStatePropertyAll(Colors.transparent),
+      padding: const MaterialStatePropertyAll(EdgeInsets.zero),
+      overlayColor: const MaterialStatePropertyAll(Colors.transparent),
+      minimumSize: const MaterialStatePropertyAll(Size.zero),
+      maximumSize: MaterialStatePropertyAll(Size(w, buttonSize)),
+      fixedSize: MaterialStatePropertyAll(Size(w, buttonSize)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    );
+  }
 
   static Widget borderWrapper(
       BuildContext context, Widget child, BorderRadius borderRadius) {
@@ -683,60 +694,71 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
   @override
   Widget build(BuildContext context) {
-    return Obx(() {
-      // Wait for initialization to complete to prevent flickering
-      if (!widget.state.initialized.value ||
-          !_dockingOptionsInitialized.value) {
-        return const SizedBox.shrink();
-      }
-      // If toolbar is hidden, return empty widget
-      if (hide.value) {
-        return const SizedBox.shrink();
-      }
-      final edge = _edge.value;
-      final isHorizontal = _isHorizontalEdge(edge);
-
-      // Measure the live toolbar after every layout so the preview ghost can
-      // match its actual footprint (collapsed handle vs expanded toolbar).
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_dragging.isTrue) return;
-        final ro = _toolbarKey.currentContext?.findRenderObject();
-        if (ro is RenderBox && ro.hasSize) {
-          final s = ro.size;
-          if (_toolbarSize.value != s) _toolbarSize.value = s;
-        }
-      });
-
-      final toolbar = Align(
-        alignment: _alignmentForEdge(edge, _fraction.value),
-        child: KeyedSubtree(
-          key: _toolbarKey,
-          child: collapse.isFalse
-              ? _buildToolbar(context, edge, isHorizontal)
-              : _buildDraggableCollapse(context, edge, isHorizontal),
+    // Session chrome must stay compact under Windows "Make text bigger";
+    // unbounded text scale overflows the fixed 32px icon slots (#583).
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(
+        textScaler: media.textScaler.clamp(
+          minScaleFactor: 1.0,
+          maxScaleFactor: 1.15,
         ),
-      );
+      ),
+      child: Obx(() {
+        // Wait for initialization to complete to prevent flickering
+        if (!widget.state.initialized.value ||
+            !_dockingOptionsInitialized.value) {
+          return const SizedBox.shrink();
+        }
+        // If toolbar is hidden, return empty widget
+        if (hide.value) {
+          return const SizedBox.shrink();
+        }
+        final edge = _edge.value;
+        final isHorizontal = _isHorizontalEdge(edge);
 
-      // Always return the Stack — even when not dragging — so the toolbar's
-      // position in the Element tree stays stable. Wrapping/unwrapping it
-      // mid-drag was killing the Draggable's gesture state.
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          IgnorePointer(
-            child: Obx(() {
-              final pe = _previewEdge.value;
-              final pf = _previewFraction.value;
-              if (!_dragging.isTrue || pe == null || pf == null) {
-                return const SizedBox.shrink();
-              }
-              return _buildDragPreview(context, pe, pf, _toolbarSize.value);
-            }),
+        // Measure the live toolbar after every layout so the preview ghost can
+        // match its actual footprint (collapsed handle vs expanded toolbar).
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_dragging.isTrue) return;
+          final ro = _toolbarKey.currentContext?.findRenderObject();
+          if (ro is RenderBox && ro.hasSize) {
+            final s = ro.size;
+            if (_toolbarSize.value != s) _toolbarSize.value = s;
+          }
+        });
+
+        final toolbar = Align(
+          alignment: _alignmentForEdge(edge, _fraction.value),
+          child: KeyedSubtree(
+            key: _toolbarKey,
+            child: collapse.isFalse
+                ? _buildToolbar(context, edge, isHorizontal)
+                : _buildDraggableCollapse(context, edge, isHorizontal),
           ),
-          toolbar,
-        ],
-      );
-    });
+        );
+
+        // Always return the Stack — even when not dragging — so the toolbar's
+        // position in the Element tree stays stable. Wrapping/unwrapping it
+        // mid-drag was killing the Draggable's gesture state.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: Obx(() {
+                final pe = _previewEdge.value;
+                final pf = _previewFraction.value;
+                if (!_dragging.isTrue || pe == null || pf == null) {
+                  return const SizedBox.shrink();
+                }
+                return _buildDragPreview(context, pe, pf, _toolbarSize.value);
+              }),
+            ),
+            toolbar,
+          ],
+        );
+      }),
+    );
   }
 
   Widget _buildDragPreview(BuildContext context, _ToolbarEdge edge,
@@ -904,6 +926,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
   ThemeData themeData() {
     return Theme.of(context).copyWith(
+      // Dropdown *menu entries* keep a readable min width. Toolbar chrome
+      // buttons override this via chromeButtonStyle so they cannot overflow
+      // the 32px icon slots.
       menuButtonTheme: MenuButtonThemeData(
         style: ButtonStyle(
           minimumSize: MaterialStatePropertyAll(Size(64, 32)),
@@ -1075,9 +1100,20 @@ class _MonitorMenu extends StatelessWidget {
   bool get supportIndividualWindows =>
       !isWeb && ffi.ffiModel.pi.isSupportMultiDisplay;
 
+  // Inline monitor chips only stay readable on a horizontal dock with a
+  // small display count. Vertical docks + many screens overflow/overlap the
+  // session bar (#583); fall back to the compact submenu in those cases.
+  static const int _kMaxInlineMonitors = 4;
+
+  bool get _useInlineMonitors {
+    if (!showMonitorsToolbar) return false;
+    if (!_isHorizontalEdge(edge)) return false;
+    return ffi.ffiModel.pi.displays.length <= _kMaxInlineMonitors;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final child = showMonitorsToolbar
+    final child = _useInlineMonitors
         ? buildMultiMonitorMenu(context)
         : Obx(() => buildMonitorMenu(context));
     final quarterTurns = _monitorMenuQuarterTurns(edge);
@@ -3057,14 +3093,12 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
           width: _ToolbarTheme.buttonSize,
           height: _ToolbarTheme.buttonSize,
         );
+    final chromeWidth = widget.width ?? _ToolbarTheme.buttonSize;
     var button = SizedBox(
-      width: widget.width ?? _ToolbarTheme.buttonSize,
+      width: chromeWidth,
       height: _ToolbarTheme.buttonSize,
       child: MenuItemButton(
-          style: ButtonStyle(
-              backgroundColor: MaterialStatePropertyAll(Colors.transparent),
-              padding: MaterialStatePropertyAll(EdgeInsets.zero),
-              overlayColor: MaterialStatePropertyAll(Colors.transparent)),
+          style: _ToolbarTheme.chromeButtonStyle(width: chromeWidth),
           onHover: (value) => setState(() {
                 hover = value;
               }),
@@ -3142,13 +3176,14 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
           width: _ToolbarTheme.buttonSize,
           height: _ToolbarTheme.buttonSize,
         );
+    final chromeWidth = widget.width ?? _ToolbarTheme.buttonSize;
     final button = SizedBox(
-        width: widget.width ?? _ToolbarTheme.buttonSize,
+        width: chromeWidth,
         height: _ToolbarTheme.buttonSize,
         child: SubmenuButton(
             menuStyle:
                 widget.menuStyle ?? _ToolbarTheme.defaultMenuStyle(context),
-            style: _ToolbarTheme.defaultMenuButtonStyle,
+            style: _ToolbarTheme.chromeButtonStyle(width: chromeWidth),
             onHover: (value) => setState(() {
                   hover = value;
                 }),
