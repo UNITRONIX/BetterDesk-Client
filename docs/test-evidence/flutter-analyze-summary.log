@@ -1,0 +1,8 @@
+flutter analyze --no-pub summary (2026-12-23): 246 issues, 0 errors, 6 warnings (all pre-existing/unrelated), 240 info.
+warning - Unused import: 'dart:math' - lib\common.dart:3:8 - unused_import
+warning - The value of the field '_genericSetupWindowOpened' isn't used - lib\desktop\pages\desktop_home_page.dart:55:7 - unused_field
+warning - Unused import: 'package:flutter_hbb/models/platform_model.dart' - lib\desktop\pages\support_pairing_page.dart:6:8 - unused_import
+warning - The '!' will have no effect because the receiver can't be null - lib\mobile\pages\file_manager_page.dart:521:36 - unnecessary_non_null_assertion
+warning - The '!' will have no effect because the receiver can't be null - lib\mobile\pages\file_manager_page.dart:526:52 - unnecessary_non_null_assertion
+warning - The '!' will have no effect because the receiver can't be null - lib\mobile\pages\file_manager_page.dart:532:66 - unnecessary_non_null_assertion
+133:   info - 'background' is deprecated and shouldn't be used. Use surface instead. This feature was deprecated after v3.18.0-0.1.pre - lib\desktop\widgets\server_profiles.dart:186:49 - deprecated_member_use

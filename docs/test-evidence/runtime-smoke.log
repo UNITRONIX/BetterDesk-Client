@@ -1,0 +1,73 @@
+Runtime smoke verification evidence (runtime-smoke stage, 2026-12-23)
+
+TARGET BINARY
+- flutter/build/windows/x64/runner/Release/betterdesk.exe (built 01:45, md5 551d108f456923582f9135cd62291a5b)
+- bundled librustdesk.dll md5 9889318a9f100f172a2f69b47b33974e (matches stage-context claim)
+
+USER INSTANCES (protected, never touched)
+- Baseline triage: betterdesk.exe PID 27308 + PID 23076 (installed C:\Program Files\BetterDesk Client\betterdesk.exe)
+- End of stage: PID 27308 still running (StartTime 2026-12-22 10:24:48). PID 23076 had closed on its own
+  between runs; no Stop-Process was ever issued against it (cleanup script targets only the launched PID).
+
+RUN 1 — bare launch (01:50:09)
+- Start-Process Release\betterdesk.exe -PassThru -> pid 35864, EXITED-EARLY code=1 (within ~3s)
+- No panic, no "Command failed", no server_profiles/profile lines in any log.
+- User's instance logged (rotated file betterdesk_r2026-12-23_01-50-09.log) the WARN from src\ipc\auth.rs:718
+  "Rejected unauthorized connection ... peer_pid=Some(35864), peer_exe=F:\...\Release\betterdesk.exe,
+  current_exe=C:\Program Files\BetterDesk Client\betterdesk.exe" — my instance's IPC connection refused by the
+  installed 1.5.0 instance (exe-path policy), handled standalone.
+- Side effect (design path, see ROOT CAUSE below): the guard called ShowWindow(SW_NORMAL)+SetForegroundWindow
+  on the user's existing window (brief foreground flash). No process interference.
+
+RUN 2 — bare launch with stdout/stderr capture (01:52:59)
+- pid 27080; EXITED code empty/1-class; stdout=0 bytes, stderr=0 bytes (no "Failed to load librustdesk.dll",
+  no runner diagnostics) -> DLL loaded fine, core_main ran.
+- New log evidence: rotation created betterdesk_r2026-12-23_01-52-59.log (0 B); new CURRENT got exactly one
+  line from my instance:
+    [2026-12-23 01:52:59.778052 +01:00] INFO [libs\hbb_common\src\config.rs:1892] Preload peers done in 1.163ms, batch_count: 100, total: 4
+  (core_main.rs:182 init_log + :216 preload_peers executed cleanly; nothing after -> process exited before/at
+  the runner's window stage.)
+
+ROOT CAUSE of exit 1 — single-instance guard in the runner (BY DESIGN, not a build defect)
+- flutter/windows/runner/main.cpp:92-113:
+    HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());   // app_name = "BetterDesk Client"
+    if (hwnd != NULL) {
+      ... parameters_white_list = {"--install", "--cm"} (main.cpp:19) ...
+      if (!allow_multiple_instances) { ShowWindow(hwnd, SW_NORMAL); SetForegroundWindow(hwnd); return EXIT_FAILURE; }
+    }
+- The user's running 1.5.0 instance owns a window with that class+title -> any bare launch of my instance
+  (or any second copy) shows the EXISTING window and exits 1 without starting a Flutter engine.
+- Exit 1 is therefore the documented single-instance conflict the task anticipated; per instructions it was
+  reported, not resolved by killing user processes.
+
+RUN 3 — coexistence launch with whitelisted "--cm" (01:55:36)
+- Start-Process betterdesk.exe --cm -> pid 30956; ALIVE at t=5s; EXITED code=0 at ~10s (before the 45s horizon).
+- --cm logs go to a per-arg log subdir (core_main.rs:169-182 log_name = "cm") ->
+  %APPDATA%\BetterDesk Client\log\cm\betterdesk_rCURRENT.log (435 B, complete log of my instance):
+    [01:55:36.613949] INFO [libs\clipboard\src\context_send.rs:41] clipboard context for file transfer created.
+    [01:55:36.614182] INFO [src\hbbs_http\betterdesk.rs:371] BetterDesk official client product=betterdesk-desktop sku=betterdesk-desktop conn_mode=normal app=BetterDesk Client
+    [01:55:36.617885] INFO [src\ipc.rs:695] Started ipc_cm server at path: \\.\pipe\betterdesk\query_cm
+- 0 WARN / 0 ERROR lines. Full stack initialized: DLL load, core_main, FFI initialize() (client identity),
+  IPC server. Early exit-0 is a Connection-Manager-page lifecycle observation in this coexistence scenario;
+  the --cm flow is not the acceptance target (home UI) and was not investigated further.
+- No "hide_cm" key in config (showCmWindow path); unexplained exit-0 noted as observation only.
+
+PROFILE SUBSYSTEM STARTUP EVIDENCE (check 2)
+- Zero log lines mentioning server_profiles / server-profile / profile FFI keys in any of the three runs
+  (searched rotated + CURRENT + cm subdir logs): no load/parse/register errors.
+- config\BetterDesk Client_local.toml contains no "server-profile*" keys (feature unused on this machine;
+  absence = clean state, not corruption).
+- FFI key registration is compile-time (DLL string presence proven at verify-installer stage, md5-matched).
+
+UNIT TESTS (check 4)
+- grep '#[test]' src/server_profiles.rs -> 0 matches. Per instructions: no new tests written. SKIP.
+
+CLEANUP (check 5)
+- Launched instances: 35864 (run 1, self-exited), 27080 (run 2, self-exited), 30956 (run 3, self-exited
+  before the script's Stop-Process branch ran). None required termination; tasklist/Get-Process confirm
+  only the user's PID 27308 remains.
+- Shared-log side effect: run 1/run 2 rotations renamed the pre-existing CURRENT log; the user's instance
+  continues appending to the rotated dated file through its open handle (harmless, standard flexi_logger behavior).
+
+ENVIRONMENT NOTE
+- No Windows Error Reporting entry for betterdesk.exe after 01:45 (Get-WinEvent Application log) -> no crashes.

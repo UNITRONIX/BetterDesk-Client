@@ -1,0 +1,4 @@
+$ flutter build windows --debug   (Built build\windows\x64\runner\Debug\betterdesk.exe, 58.2s)
+
+Building Windows application...                                    58,2s
+√ Built build\windows\x64\runner\Debug\betterdesk.exe

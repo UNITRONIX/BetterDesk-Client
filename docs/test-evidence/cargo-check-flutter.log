@@ -1,0 +1,9 @@
+$ cargo +1.85 check --features flutter   (exit 0, 2026-12-23)
+  |     ^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: `rustdesk` (bin "service") generated 1 warning (run `cargo fix --bin "service"` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.52s
+
+No error/warning lines reference src/server_profiles.rs or src/flutter_ffi.rs (grep: 0 matches).

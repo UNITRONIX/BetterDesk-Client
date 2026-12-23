@@ -1,0 +1,8 @@
+FINAL TREE (rounds 3-4), 2026-12-23:
+$ cargo +1.85 check            -> exit 0 (Finished in 4.40s)
+$ cargo +1.85 check --features flutter -> exit 0 (Finished in 4.46s)
+Warning audit (forced recompile via touch; full untruncated output): 97 warning lines, 0 matching server_profiles / flutter_ffi / src/lib.rs, 0 error lines.
+
+$ cargo +1.85 build --features flutter -> exit 0, fresh target/debug/librustdesk.dll (69,859,328 bytes, 00:23)
+$ flutter build windows --debug (run 1, final tree) -> Built betterdesk.exe (14.2s, 00:23)
+$ flutter build windows --debug (run 2, rebundle fresh DLL) -> Built betterdesk.exe (00:24), bundled librustdesk.dll = 69,859,328 bytes @ 00:23 (matches fresh build)
