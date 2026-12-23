@@ -349,10 +349,7 @@ fn apply_profile(name: &str, profiles: &[ServerProfile]) {
         crate::flutter::sessions::close_outgoing_sessions();
     }
 
-    crate::ui_interface::set_option(
-        "custom-rendezvous-server".to_owned(),
-        profile.host.clone(),
-    );
+    crate::ui_interface::set_option("custom-rendezvous-server".to_owned(), profile.host.clone());
     crate::ui_interface::set_option("relay-server".to_owned(), profile.relay.clone());
     crate::ui_interface::set_option("api-server".to_owned(), profile.api.clone());
     crate::ui_interface::set_option("key".to_owned(), profile.key.clone());
@@ -380,5 +377,6 @@ fn same_authority(previous: &str, new: &str) -> bool {
         return true;
     }
     let previous_hosts = crate::hbbs_http::api_base::rendezvous_hosts(previous);
-    !previous_hosts.is_empty() && previous_hosts == crate::hbbs_http::api_base::rendezvous_hosts(new)
+    !previous_hosts.is_empty()
+        && previous_hosts == crate::hbbs_http::api_base::rendezvous_hosts(new)
 }

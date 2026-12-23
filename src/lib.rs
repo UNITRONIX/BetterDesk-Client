@@ -47,11 +47,11 @@ mod clipboard;
 pub mod core_main;
 mod custom_server;
 mod lang;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod port_forward;
 // Reached only through the Flutter FFI surface (src/flutter_ffi.rs).
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 mod server_profiles;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod port_forward;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
