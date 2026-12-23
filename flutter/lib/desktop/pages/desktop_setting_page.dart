@@ -13,6 +13,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/server_profiles.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
 import 'package:flutter_hbb/models/branding_model.dart';
@@ -2166,7 +2167,20 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                 listTile(
                   icon: Icons.dns_outlined,
                   title: 'ID/Relay Server',
-                  onTap: () => showServerSettings(gFFI.dialogManager, setState),
+                  onTap: () =>
+                      showServerProfilesDialog(onChanged: () => setState(() {})),
+                  trailing: Obx(() => serverProfileActiveLabel.value.isEmpty
+                      ? const Offstage()
+                      : ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: Text(
+                            serverProfileActiveLabel.value,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: _kContentFontSize,
+                                color: _accentColor),
+                          ),
+                        )),
                 ),
               if (!hideServer) divider,
               if (!hideServer) _ServerConnectionCard(onSettingsChanged: () => setState(() {})),

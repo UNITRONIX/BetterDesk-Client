@@ -854,5 +854,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Switching servers will end the current connection. Continue?", ""),
         ("Could not switch server profile", ""),
         ("Could not update server profiles", ""),
+        ("Default profile", ""),
+        ("Delete server profile? This cannot be undone.", ""),
     ].iter().cloned().collect();
 }

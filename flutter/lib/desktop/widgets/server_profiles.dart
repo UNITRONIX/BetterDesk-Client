@@ -4,21 +4,26 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
+import 'package:flutter_hbb/mobile/widgets/dialog.dart';
 import 'package:get/get.dart';
 
-const String kServerProfileDefaultKey = '';
 const String kServerProfileManageKey = '__manage__';
 
 class ServerProfileEntry {
   final String name;
+  final String title;
+  final bool builtin;
   final String host;
   final String key;
   final String api;
   final String relay;
 
   ServerProfileEntry(
-      {required this.name,
+      {this.name = '',
+      this.title = '',
+      this.builtin = false,
       this.host = '',
       this.key = '',
       this.api = '',
@@ -27,28 +32,59 @@ class ServerProfileEntry {
   factory ServerProfileEntry.fromJson(Map<String, dynamic> json) =>
       ServerProfileEntry(
         name: (json['name'] ?? '').toString(),
+        title: (json['title'] ?? '').toString(),
+        builtin: json['builtin'] == true,
         host: (json['host'] ?? '').toString(),
         key: (json['key'] ?? '').toString(),
         api: (json['api'] ?? '').toString(),
         relay: (json['relay'] ?? '').toString(),
       );
 
-  Map<String, dynamic> toJson() =>
-      {'name': name, 'host': host, 'key': key, 'api': api, 'relay': relay};
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'title': title,
+        'builtin': builtin,
+        'host': host,
+        'key': key,
+        'api': api,
+        'relay': relay,
+      };
+
+  /// The built-in entry is keyed by the empty default name and labelled by its
+  /// user-supplied title, so it can be renamed without colliding with a saved
+  /// profile.
+  String get label => builtin
+      ? (title.isEmpty ? translate('Default profile') : title)
+      : name;
+
+  String get summary =>
+      host.isEmpty ? translate('Default server (built-in)') : host;
 }
 
 class ServerProfilesState {
   final List<ServerProfileEntry> profiles;
   final String active;
+  final bool drift;
   final bool ok;
   final String error;
 
   ServerProfilesState(
       {required this.profiles,
       required this.active,
+      this.drift = false,
       this.ok = true,
       this.error = ''});
+
+  ServerProfileEntry? get activeProfile =>
+      drift ? null : profiles.firstWhereOrNull((p) => p.name == active);
+
+  String get activeLabel => activeProfile?.label ?? '';
 }
+
+/// Drift means the live options belong to no stored profile, so no row may show
+/// the check mark even though the built-in one is keyed by the empty name.
+bool _isActiveRow(ServerProfilesState state, ServerProfileEntry profile) =>
+    !state.drift && profile.name == state.active;
 
 ServerProfilesState _parseProfilesResult(dynamic result) {
   if (result is Map<String, dynamic> && result['ok'] == true) {
@@ -60,7 +96,9 @@ ServerProfilesState _parseProfilesResult(dynamic result) {
       }
     }
     return ServerProfilesState(
-        profiles: profiles, active: (result['active'] ?? '').toString());
+        profiles: profiles,
+        active: (result['active'] ?? '').toString(),
+        drift: result['drift'] == true);
   }
   final error = result is Map<String, dynamic>
       ? (result['error'] ?? '').toString()
@@ -91,6 +129,33 @@ Future<ServerProfilesState> runServerProfileCommand(
     debugPrint('runServerProfileCommand failed: $e');
     return ServerProfilesState(profiles: [], active: '', ok: false);
   }
+}
+
+/// Name of the profile the live options belong to, shown beside the switcher.
+/// Empty while no profile owns them (changed outside the feature).
+final serverProfileActiveLabel = ''.obs;
+
+Future<void> refreshServerProfileActiveLabel({int attempt = 0}) async {
+  final state = await loadServerProfiles();
+  if (!state.ok) return;
+  serverProfileActiveLabel.value = state.activeLabel;
+  // Until the service options reach the UI no profile can own them, and the
+  // built-in snapshot is not stored yet, so retry briefly instead of leaving
+  // the switcher unnamed after startup.
+  if (attempt < 3 && serverProfileActiveLabel.value.isEmpty) {
+    unawaited(Future.delayed(const Duration(seconds: 1),
+        () => refreshServerProfileActiveLabel(attempt: attempt + 1)));
+  }
+}
+
+/// The mediator reconnects to the new server on its own after the option write.
+/// Flip the readiness pill right away so the switch looks like a reconnect
+/// instead of a stale "Ready" until the next status poll lands.
+void _reflectServerSwitch(ServerProfilesState state) {
+  if (!state.ok) return;
+  stateGlobal.svcStatus.value = SvcStatus.connecting;
+  unawaited(bind.mainCheckConnectStatus());
+  serverProfileActiveLabel.value = state.activeLabel;
 }
 
 Future<bool> _hasActiveSessions() async =>
@@ -134,6 +199,21 @@ Future<bool> _confirmEndSessionsAndSwitch() async {
   return result == true;
 }
 
+Future<bool> _confirmDeleteProfile() async {
+  final result = await gFFI.dialogManager.show<bool>((setState, close, context) {
+    return CustomAlertDialog(
+      title: Text(translate('Delete profile')),
+      content: Text(translate('Delete server profile? This cannot be undone.')),
+      actions: [
+        dialogButton('Cancel', onPressed: () => close(false), isOutline: true),
+        dialogButton('Delete', onPressed: () => close(true)),
+      ],
+      onCancel: () => close(false),
+    );
+  });
+  return result == true;
+}
+
 /// Mirrors `setServerConfig()` (common.dart:3625): each non-empty host is
 /// probed with `mainTestIfValidServer`, whose return value is a translation
 /// key ("" = reachable). Shows the busy dialog while probing.
@@ -156,28 +236,27 @@ Future<bool> _testProfileServers(ServerProfileEntry profile) async {
   return true;
 }
 
-/// Switches to [name] (empty = built-in default server). Confirms first when
-/// outgoing sessions are active; the apply closes them via the existing
-/// session-close path, logs out of a changed API server, then refreshes the
-/// address book like the server settings dialog does.
+/// Switches to [name] (empty = built-in profile). Confirms first when outgoing
+/// sessions are active; the apply closes them via the existing session-close
+/// path, logs out of a changed API server, then refreshes the models.
 Future<bool> switchServerProfile(String name) async {
+  final current = await loadServerProfiles();
+  if (!current.ok) {
+    showToast(
+        _commandErrorMessage(current, 'Could not switch server profile'));
+    return false;
+  }
+  // The built-in entry is always present after the list call, including for the
+  // empty default key.
+  final profile = current.profiles.firstWhereOrNull((p) => p.name == name);
+  if (profile == null) {
+    showToast(translate('Could not switch server profile'));
+    return false;
+  }
   // Reachability first: a typo'd host must not be written to the live options
   // (and end sessions) without the dialog-style error (spec: apply-time check).
-  if (name.isNotEmpty) {
-    ServerProfileEntry? profile;
-    for (final p in (await loadServerProfiles()).profiles) {
-      if (p.name == name) {
-        profile = p;
-        break;
-      }
-    }
-    if (profile == null) {
-      showToast(translate('Could not switch server profile'));
-      return false;
-    }
-    if (!await _testProfileServers(profile)) {
-      return false;
-    }
+  if (!await _testProfileServers(profile)) {
+    return false;
   }
   if (await _hasActiveSessions() && !await _confirmEndSessionsAndSwitch()) {
     return false;
@@ -190,46 +269,73 @@ Future<bool> switchServerProfile(String name) async {
   }
   await _logoutIfApiServerChanged(oldApiServer);
   unawaited(UserModel.updateOtherModels());
+  _reflectServerSwitch(result);
   showToast(translate('Successful'));
   return true;
 }
 
-/// Compact dropdown next to the home menu avatar: saved server profiles +
-/// manage entry. Hidden when the ID server option is locked by policy.
-class ServerProfilesButton extends StatelessWidget {
+/// Compact switcher in the main tab bar, ahead of the Settings entry: the live
+/// server's profile name plus the saved profiles. Hidden when the ID server
+/// option is locked by policy.
+class ServerProfilesButton extends StatefulWidget {
   const ServerProfilesButton({Key? key}) : super(key: key);
+
+  @override
+  State<ServerProfilesButton> createState() => _ServerProfilesButtonState();
+}
+
+class _ServerProfilesButtonState extends State<ServerProfilesButton> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => refreshServerProfileActiveLabel());
+  }
 
   @override
   Widget build(BuildContext context) {
     if (isOptionFixed('custom-rendezvous-server')) {
       return const Offstage();
     }
-    final textColor = Theme.of(context).textTheme.titleLarge?.color;
-    RxBool hover = false.obs;
-    // Builder keeps a stable context for anchoring the menu; a GlobalKey made
-    // here would be rebuilt away on every parent rebuild.
-    return Builder(
-      builder: (buttonContext) => InkWell(
-        onTap: () => _openMenu(buttonContext),
-        child: Tooltip(
+    final tabbar = MyTheme.tabbar(context);
+    return Obx(() {
+      final label = serverProfileActiveLabel.value;
+      // Builder keeps a stable context for anchoring the menu; a GlobalKey made
+      // here would be rebuilt away on every parent rebuild.
+      return Builder(
+        builder: (buttonContext) => Tooltip(
           message: translate('Server profiles'),
-          child: Obx(
-            () => CircleAvatar(
-              radius: 15,
-              backgroundColor: hover.value
-                  ? Theme.of(context).scaffoldBackgroundColor
-                  : Theme.of(context).colorScheme.background,
-              child: Icon(
-                Icons.dns_outlined,
-                size: 20,
-                color: hover.value ? textColor : textColor?.withOpacity(0.5),
+          waitDuration: const Duration(seconds: 1),
+          child: InkWell(
+            hoverColor: tabbar.hoverColor,
+            onTap: () => _openMenu(buttonContext),
+            child: SizedBox(
+              height: 27,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.dns_outlined,
+                        size: 14, color: tabbar.unSelectedIconColor),
+                    const SizedBox(width: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        label,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12, color: tabbar.unSelectedTextColor),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-        onHover: (value) => hover.value = value,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> _openMenu(BuildContext context) async {
@@ -239,24 +345,21 @@ class ServerProfilesButton extends StatelessWidget {
     if (!state.ok) {
       showToast(
           _commandErrorMessage(state, 'Could not update server profiles'));
+    } else {
+      serverProfileActiveLabel.value = state.activeLabel;
     }
     if (box is! RenderBox || !box.hasSize) return;
     final position = box.localToGlobal(Offset.zero);
     final size = box.size;
     final selected = await showMenu<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-          position.dx, position.dy + size.height, position.dx + size.width, position.dy),
+      position: RelativeRect.fromLTRB(position.dx, position.dy + size.height,
+          position.dx + size.width, position.dy),
       items: [
-        PopupMenuItem<String>(
-          value: kServerProfileDefaultKey,
-          child: _menuEntry(translate('Default server (built-in)'),
-              state.active == kServerProfileDefaultKey),
-        ),
         for (final profile in state.profiles)
           PopupMenuItem<String>(
             value: profile.name,
-            child: _menuEntry(profile.name, state.active == profile.name),
+            child: _menuEntry(profile.label, _isActiveRow(state, profile)),
           ),
         const PopupMenuDivider(),
         PopupMenuItem<String>(
@@ -268,10 +371,10 @@ class ServerProfilesButton extends StatelessWidget {
     if (selected == null) return;
     if (selected == kServerProfileManageKey) {
       // The dialog manager shows asynchronously; nothing to await here.
-      showManageServerProfilesDialog();
+      showServerProfilesDialog();
       return;
     }
-    if (selected == state.active) return;
+    if (!state.drift && selected == state.active) return;
     await switchServerProfile(selected);
   }
 
@@ -293,20 +396,79 @@ class ServerProfilesButton extends StatelessWidget {
   }
 }
 
-void showManageServerProfilesDialog() {
+/// Edits the built-in profile through the standard server settings dialog, which
+/// owns the validation and the option writes, and mirrors the result back into
+/// the profile so switching to it restores these values.
+void _openDefaultProfileEditor(ServerProfileEntry profile,
+    {VoidCallback? onChanged}) {
+  final nameCtrl = TextEditingController(text: profile.title);
+  showServerSettingsWithValue(
+      ServerConfig(
+          idServer: profile.host,
+          relayServer: profile.relay,
+          apiServer: profile.api,
+          key: profile.key),
+      gFFI.dialogManager,
+      (_) async {
+        Map<String, dynamic> options = {};
+        try {
+          options = jsonDecode(await bind.mainGetOptions());
+        } catch (e) {
+          debugPrint('mainGetOptions failed: $e');
+        }
+        final live = ServerConfig.fromOptions(options);
+        final result = await runServerProfileCommand({
+          'op': 'upsert',
+          'profile': ServerProfileEntry(
+            builtin: true,
+            title: nameCtrl.text.trim(),
+            host: live.idServer,
+            relay: live.relayServer,
+            api: live.apiServer,
+            key: live.key,
+          ).toJson()
+        });
+        if (!result.ok) {
+          showToast(_commandErrorMessage(
+              result, 'Could not update server profiles'));
+        } else {
+          _reflectServerSwitch(result);
+        }
+        onChanged?.call();
+      },
+      profileNameCtrl: nameCtrl);
+}
+
+/// Profile list with edit and delete actions, reached from the switcher menu and
+/// from the Network settings entry. The built-in profile has no delete action:
+/// it is the server configured outside the profiles feature.
+void showServerProfilesDialog({VoidCallback? onChanged}) {
+  // Outside the builder on purpose: OverlayDialogManager renders the dialog
+  // through a StatefulBuilder, so every setState re-runs the builder closure and
+  // locals declared there would reset to "not loaded yet" on each rebuild.
+  var state = ServerProfilesState(profiles: [], active: '');
+  var loaded = false;
+  var loading = false;
+  var editing = false;
+  var editingExisting = false;
+  var msg = '';
+  final formKey = GlobalKey<FormState>();
+  final nameCtrl = TextEditingController();
+  final idCtrl = TextEditingController();
+  final relayCtrl = TextEditingController();
+  final apiCtrl = TextEditingController();
+  final keyCtrl = TextEditingController();
+
   gFFI.dialogManager.show((setState, close, context) {
-    var state = ServerProfilesState(profiles: [], active: '');
-    var loaded = false;
-    var loading = false;
-    var editing = false;
-    var editingExisting = false;
-    var msg = '';
-    final formKey = GlobalKey<FormState>();
-    final nameCtrl = TextEditingController();
-    final idCtrl = TextEditingController();
-    final relayCtrl = TextEditingController();
-    final apiCtrl = TextEditingController();
-    final keyCtrl = TextEditingController();
+    void applyState(ServerProfilesState next) {
+      state = next;
+      loaded = true;
+      loading = false;
+      if (next.ok) {
+        serverProfileActiveLabel.value = next.activeLabel;
+      }
+      onChanged?.call();
+    }
 
     void openForm({ServerProfileEntry? profile}) {
       nameCtrl.text = profile?.name ?? '';
@@ -324,9 +486,7 @@ void showManageServerProfilesDialog() {
     if (!loaded && !loading) {
       loading = true;
       loadServerProfiles().then((s) {
-        state = s;
-        loaded = true;
-        loading = false;
+        applyState(s);
         setState(() {});
       });
     }
@@ -351,7 +511,7 @@ void showManageServerProfilesDialog() {
       // Rust re-applies the save when the name targets the active profile —
       // reached via edit AND via "Add profile" reusing that name — so run the
       // same reachability probe and session warning the dropdown switch does.
-      final affectsActive = entry.name == state.active;
+      final affectsActive = entry.name == state.active && !state.drift;
       if (affectsActive) {
         if (!await _testProfileServers(entry)) {
           return;
@@ -369,36 +529,31 @@ void showManageServerProfilesDialog() {
             result, 'Invalid server configuration'));
         return;
       }
-      state = result;
-      loaded = true;
+      applyState(result);
       setState(() => editing = false);
       if (affectsActive) {
+        _reflectServerSwitch(result);
         await _logoutIfApiServerChanged(oldApiServer);
         unawaited(UserModel.updateOtherModels());
       }
     }
 
-    Future<void> deleteProfile(String name) async {
+    Future<void> deleteProfile(ServerProfileEntry profile) async {
+      if (!await _confirmDeleteProfile()) return;
       // Deleting the active profile falls back to the built-in defaults, which
-      // ends sessions; confirm first and let the old-API logout run afterwards.
-      final isActive = name == state.active;
-      if (isActive &&
-          await _hasActiveSessions() &&
-          !await _confirmEndSessionsAndSwitch()) {
-        return;
-      }
+      // ends sessions; let the old-API logout run afterwards.
+      final isActive = !state.drift && profile.name == state.active;
       final oldApiServer = isActive ? await bind.mainGetApiServer() : '';
       final result =
-          await runServerProfileCommand({'op': 'delete', 'name': name});
+          await runServerProfileCommand({'op': 'delete', 'name': profile.name});
       if (!result.ok) {
         showToast(
             _commandErrorMessage(result, 'Could not update server profiles'));
         return;
       }
-      state = result;
-      loaded = true;
-      setState(() {});
+      applyState(result);
       if (isActive) {
+        _reflectServerSwitch(result);
         await _logoutIfApiServerChanged(oldApiServer);
         unawaited(UserModel.updateOtherModels());
       }
@@ -483,6 +638,13 @@ void showManageServerProfilesDialog() {
               padding: EdgeInsets.symmetric(vertical: 12),
               child: LinearProgressIndicator(),
             ),
+          // A store the running build cannot read (or a reply that never came)
+          // must not leave the panel blank with only an "Add profile" button.
+          if (loaded && !state.ok)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(translate('Could not update server profiles')),
+            ),
           for (final profile in state.profiles)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -490,7 +652,7 @@ void showManageServerProfilesDialog() {
                 children: [
                   SizedBox(
                     width: 24,
-                    child: state.active == profile.name
+                    child: _isActiveRow(state, profile)
                         ? Tooltip(
                             message: translate('Active profile'),
                             child: const Icon(Icons.check, size: 18),
@@ -501,10 +663,10 @@ void showManageServerProfilesDialog() {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(profile.name,
+                        Text(profile.label,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.bold)),
-                        Text(profile.host,
+                        Text(profile.summary,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12)),
                       ],
@@ -513,27 +675,32 @@ void showManageServerProfilesDialog() {
                   IconButton(
                     icon: const Icon(Icons.edit_outlined, size: 18),
                     tooltip: translate('Edit profile'),
-                    onPressed: () => openForm(profile: profile),
+                    onPressed: () {
+                      if (profile.builtin) {
+                        // The standard dialog owns the server fields, so it
+                        // replaces this list instead of stacking on it.
+                        close();
+                        _openDefaultProfileEditor(profile, onChanged: onChanged);
+                      } else {
+                        openForm(profile: profile);
+                      }
+                    },
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    tooltip: translate('Delete profile'),
-                    onPressed: () => deleteProfile(profile.name),
-                  ),
+                  if (!profile.builtin)
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      tooltip: translate('Delete profile'),
+                      onPressed: () => deleteProfile(profile),
+                    ),
                 ],
               ),
-            ),
-          if (loaded && state.profiles.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(translate('Default server (built-in)')),
             ),
         ],
       );
     }
 
     return CustomAlertDialog(
-      title: Text(translate('Manage server profiles…')),
+      title: Text(translate('Server profiles')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 500, minHeight: 120),
         child: Form(
