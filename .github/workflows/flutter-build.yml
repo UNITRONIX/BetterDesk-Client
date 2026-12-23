@@ -57,7 +57,7 @@ env:
   # vcpkg version: 2026.07.29 — if changed, run `$VCPKG_ROOT/vcpkg x-update-baseline`.
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_CMAKE_VERSION: "4.3.0"
-  VERSION: "${{ inputs.version || '1.5.0' }}"
+  VERSION: "${{ inputs.version || '1.5.1' }}"
   BETTERDESK_MSI_REVISION: "${{ inputs.msi-revision || 0 }}"
   MACOS_P12_BASE64: "${{ secrets.MACOS_P12_BASE64 }}"
   UPLOAD_ARTIFACT: "${{ inputs.upload-artifact }}"
