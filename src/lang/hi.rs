@@ -856,5 +856,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Could not update server profiles", ""),
         ("Default profile", ""),
         ("Delete server profile? This cannot be undone.", ""),
+        ("Increase font size", "फ़ॉन्ट आकार बढ़ाएँ"),
+        ("Decrease font size", "फ़ॉन्ट आकार घटाएँ"),
+        ("Reset font size", "फ़ॉन्ट आकार रीसेट करें"),
     ].iter().cloned().collect();
 }

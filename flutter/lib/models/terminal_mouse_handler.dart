@@ -49,6 +49,7 @@ class TerminalMouseInteraction extends StatefulWidget {
     this.focusNode,
     this.backgroundOpacity = 1,
     this.padding,
+    this.textStyle = const TerminalStyle(),
     this.onSecondaryTapDown,
   });
 
@@ -57,6 +58,7 @@ class TerminalMouseInteraction extends StatefulWidget {
   final FocusNode? focusNode;
   final double backgroundOpacity;
   final EdgeInsets? padding;
+  final TerminalStyle textStyle;
   final void Function(TapDownDetails, CellOffset)? onSecondaryTapDown;
 
   @override
@@ -292,6 +294,7 @@ class _TerminalMouseInteractionState extends State<TerminalMouseInteraction> {
         focusNode: widget.focusNode,
         backgroundOpacity: widget.backgroundOpacity,
         padding: widget.padding,
+        textStyle: widget.textStyle,
         shortcuts: platformTerminalShortcuts(),
         onKeyEvent: terminalCopyHandler(widget.terminal, widget.controller),
         onSecondaryTapDown: widget.onSecondaryTapDown,

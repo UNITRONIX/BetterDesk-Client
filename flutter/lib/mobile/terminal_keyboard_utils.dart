@@ -2,6 +2,12 @@
 ///
 /// Keeping the key order outside the widget makes the intended layout explicit
 /// and prevents behavior fixes from silently moving keys between rows.
+
+/// Clipboard and font-size controls, kept above the reviewed rows so they stay
+/// reachable while Row3 is collapsed. The captions double as
+/// [terminalToolActionFor] keys, so they stay literal like the rows below.
+const terminalKeyboardToolRowKeys = ['Copy', 'Paste', 'A-', 'A+', 'Reset'];
+
 const terminalKeyboardRow1Keys = ['Esc', '/', '|', 'Home', '↑', 'End', r'\'];
 const terminalKeyboardRow2Keys = ['Tab', 'Ctrl+C', '~', '←', '↓', '→'];
 const terminalKeyboardRow3Keys = ['Ctrl', 'Alt', '-', 'PgUp', 'PgDn'];

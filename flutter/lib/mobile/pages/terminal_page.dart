@@ -11,6 +11,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/terminal_copy_shortcut.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
+import 'package:flutter_hbb/models/terminal_tool_actions.dart';
 import 'package:flutter_hbb/mobile/terminal_keyboard_utils.dart';
 import 'package:flutter_hbb/web/dummy.dart'
     if (dart.library.html) 'package:flutter_hbb/web/terminal_font.dart';
@@ -18,6 +19,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:xterm/xterm.dart';
 import '../../desktop/pages/terminal_connection_manager.dart';
 import '../../consts.dart';
+
+/// The web font workaround starts one step above the xterm default size.
+const _kWebTerminalFontSizeBase = 14.0;
 
 class TerminalPage extends StatefulWidget {
   const TerminalPage({
@@ -54,6 +58,12 @@ class _TerminalPageState extends State<TerminalPage>
   bool _altLocked = false;
   // Row3 expand/collapse state for compact keyboard layout
   bool _row3Expanded = false;
+  late final TerminalFontSize _fontSize = TerminalFontSize(
+    baseSize: _defaultTerminalFontSize,
+    persistedValue: bind.mainGetLocalOption(key: kOptionTerminalFontSize),
+    onChanged: _onTerminalFontSizeChanged,
+    styleBuilder: _getTerminalStyle,
+  );
   // For iOS edge swipe gesture
   double _swipeStartX = 0;
   double _swipeCurrentX = 0;
@@ -238,7 +248,7 @@ class _TerminalPageState extends State<TerminalPage>
                     _terminalModel.terminal,
                     controller: _terminalModel.terminalController,
                     autofocus: true,
-                    textStyle: _getTerminalStyle(),
+                    textStyle: _fontSize.style,
                     backgroundOpacity: 0.7,
                     // The following comment is from xterm.dart source code:
                     // Workaround to detect delete key for platforms and IMEs that do not
@@ -388,6 +398,11 @@ class _TerminalPageState extends State<TerminalPage>
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            // Tool row stays visible while Row3 is collapsed.
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: _buildKeyboardKeyButtons(terminalKeyboardToolRowKeys),
+            ),
             // Row 1 follows the latest reviewed PR layout.
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -534,11 +549,12 @@ class _TerminalPageState extends State<TerminalPage>
   Widget _buildKeyButton(String label) {
     if (label == 'Ctrl') return _buildCtrlKeyButton();
     if (label == 'Alt') return _buildAltKeyButton();
+    final toolAction = terminalToolActionFor(label);
 
     return ElevatedButton(
-      onPressed: () {
-        _sendKeyToTerminal(label);
-      },
+      onPressed: () => toolAction == null
+          ? _sendKeyToTerminal(label)
+          : _runTerminalToolAction(toolAction),
       child: Text(label),
       style: ElevatedButton.styleFrom(
         minimumSize: const Size(terminalKeyboardKeyWidth, 32),
@@ -601,14 +617,28 @@ class _TerminalPageState extends State<TerminalPage>
 
   // https://github.com/TerminalStudio/xterm.dart/issues/42#issuecomment-877495472
   // https://github.com/TerminalStudio/xterm.dart/issues/198#issuecomment-2526548458
-  TerminalStyle _getTerminalStyle() {
+  TerminalStyle _getTerminalStyle(double fontSize) {
     return isWeb
         ? TerminalStyle(
             fontFamily: _robotoMonoFontFamily,
-            fontSize: 14,
+            fontSize: fontSize,
           )
-        : const TerminalStyle();
+        : TerminalStyle(fontSize: fontSize);
   }
+
+  double get _defaultTerminalFontSize =>
+      isWeb ? _kWebTerminalFontSizeBase : kTerminalFontSizeDefault;
+
+  void _onTerminalFontSizeChanged(double size) {
+    setState(() {});
+    bind.mainSetLocalOption(
+      key: kOptionTerminalFontSize,
+      value: terminalFontSizeOptionValue(size),
+    );
+  }
+
+  Future<void> _runTerminalToolAction(TerminalToolAction action) =>
+      runTerminalToolAction(action, model: _terminalModel, fontSize: _fontSize);
 
   @override
   bool get wantKeepAlive => true;

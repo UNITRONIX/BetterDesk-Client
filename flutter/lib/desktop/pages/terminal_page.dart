@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/desktop/widgets/terminal_context_menu.dart';
 import 'package:flutter_hbb/models/model.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/models/terminal_mouse_handler.dart';
+import 'package:flutter_hbb/models/terminal_tool_actions.dart';
 import 'terminal_connection_manager.dart';
 
 class TerminalPage extends StatefulWidget {
@@ -50,6 +53,11 @@ class _TerminalPageState extends State<TerminalPage>
   late FFI _ffi;
   late TerminalModel _terminalModel;
   double? _cellHeight;
+  late final TerminalFontSize _fontSize = TerminalFontSize(
+    baseSize: kTerminalFontSizeDefault,
+    persistedValue: bind.mainGetLocalOption(key: kOptionTerminalFontSize),
+    onChanged: _onTerminalFontSizeChanged,
+  );
   final FocusNode _terminalFocusNode = FocusNode(canRequestFocus: false);
   StreamSubscription<DesktopTabState>? _tabStateSubscription;
 
@@ -189,6 +197,14 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
+  void _onTerminalFontSizeChanged(double size) {
+    setState(() {});
+    bind.mainSetLocalOption(
+      key: kOptionTerminalFontSize,
+      value: terminalFontSizeOptionValue(size),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -205,19 +221,14 @@ class _TerminalPageState extends State<TerminalPage>
             // via _onTabStateChanged() to handle tab switching properly.
             backgroundOpacity: 0.7,
             padding: _calculatePadding(heightPx),
-            onSecondaryTapDown: (details, offset) async {
-              final selection = _terminalModel.terminalController.selection;
-              if (selection != null) {
-                final text = _terminalModel.terminal.buffer.getText(selection);
-                _terminalModel.terminalController.clearSelection();
-                await Clipboard.setData(ClipboardData(text: text));
-              } else {
-                final data = await Clipboard.getData('text/plain');
-                final text = data?.text;
-                if (text != null) {
-                  _terminalModel.terminal.paste(text);
-                }
-              }
+            textStyle: _fontSize.style,
+            onSecondaryTapDown: (details, offset) {
+              showTerminalContextMenu(
+                context: context,
+                position: details.globalPosition,
+                model: _terminalModel,
+                fontSize: _fontSize,
+              );
             },
           );
         },
