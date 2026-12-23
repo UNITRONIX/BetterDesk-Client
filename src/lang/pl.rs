@@ -842,5 +842,17 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enter the server address, for example desk.example.com or 192.168.1.10", "Wpisz adres serwera, np. desk.example.com lub 192.168.1.10"),
         ("The server did not respond in time. Check the address and try again.", "Serwer nie odpowiedział na czas. Sprawdź adres i spróbuj ponownie."),
         ("Default FPS", "Domyślna liczba klatek (FPS)"),
+        ("Server profiles", "Profile serwerów"),
+        ("Manage server profiles…", "Zarządzaj profilami serwerów…"),
+        ("Add profile", "Dodaj profil"),
+        ("Edit profile", "Edytuj profil"),
+        ("Delete profile", "Usuń profil"),
+        ("Active profile", "Aktywny profil"),
+        ("Switch server profile", "Przełącz profil serwera"),
+        ("Default server (built-in)", "Domyślny serwer (wbudowany)"),
+        ("Profile name", "Nazwa profilu"),
+        ("Switching servers will end the current connection. Continue?", "Zmiana serwera zakończy bieżące połączenie. Kontynuować?"),
+        ("Could not switch server profile", "Nie udało się przełączyć profilu serwera"),
+        ("Could not update server profiles", "Nie udało się zaktualizować profili serwerów"),
     ].iter().cloned().collect();
 }

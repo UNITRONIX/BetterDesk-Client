@@ -2350,6 +2350,13 @@ pub mod sessions {
         })
     }
 
+    /// True when any session entry exists, even before its handlers register.
+    #[inline]
+    #[cfg(not(target_os = "ios"))]
+    pub fn has_any_sessions() -> bool {
+        !SESSIONS.read().unwrap().is_empty()
+    }
+
     #[inline]
     #[cfg(not(target_os = "ios"))]
     pub fn has_connected_sessions_running(conn_type: ConnType) -> bool {

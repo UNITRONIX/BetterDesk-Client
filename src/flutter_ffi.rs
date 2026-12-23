@@ -2781,6 +2781,16 @@ pub fn main_get_common(key: String) -> String {
             guard.clone()
         };
         return crate::hbbs_http::betterdesk::submit_help_request_json(&message);
+    } else if key == "server-profile-list" {
+        // Desktop home → server profile dropdown.
+        return crate::server_profiles::list_json();
+    } else if key == "server-profile-has-active-sessions" {
+        return crate::server_profiles::has_active_sessions().to_string();
+    } else if key == "server-profile-result" {
+        // Pops the result of the command run by
+        // mainSetCommon(key: 'server-profile-exec'); read-only and consumed on read,
+        // so this stays safe on the sync getter surface too.
+        return crate::server_profiles::take_result();
     } else if key == "secrets-store-diagnostics" {
         return crate::secure_store::diagnostics_json();
     } else {
@@ -2864,6 +2874,13 @@ pub fn main_set_common(_key: String, _value: String) {
     }
     if _key == "help-request-message" {
         *HELP_REQUEST_MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = _value;
+        return;
+    }
+    if _key == "server-profile-exec" {
+        // Mutations run on the setter surface only; the profiles dialog reads the
+        // JSON result back via mainGetCommon(key: 'server-profile-result').
+        // Format: {"op":"upsert"|"delete"|"apply",...}.
+        crate::server_profiles::run_command(&_value);
         return;
     }
     if _key == "update-check-force" {
