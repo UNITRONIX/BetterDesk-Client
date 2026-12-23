@@ -1,0 +1,38 @@
+# flutter test — 8 terminal test files (2026-12-24)
+# combined run result: 00:03 +91: All tests passed!
+# per-file: terminal_copy_shortcut=5 terminal_mouse_handler=13 terminal_model_lifecycle=3 terminal_keyboard_utils=5
+#           input_modifier_utils=36 terminal_context_menu=7 terminal_tool_actions=13 terminal_font_size=9  -> sum 91
+
+(individual runs below)
+### test/terminal_copy_shortcut_test.dart
+00:00 +3: Windows Ctrl+V pastes the clipboard
+00:00 +4: terminalSelectedText ignores a collapsed selection
+00:00 +5: All tests passed!
+### test/terminal_mouse_handler_test.dart
+00:00 +11: tmux mouse input is reported without local selection
+00:00 +12: tmux drag stays suppressed after mouse mode is disabled
+00:00 +13: All tests passed!
+### test/terminal_model_lifecycle_test.dart
+00:00 +1: ignores terminal text input after the terminal model is disposed
+00:00 +2: builds its terminal with the wheel button fix
+00:00 +3: All tests passed!
+### test/terminal_keyboard_utils_test.dart
+00:00 +3: mobile terminal keyboard layout keeps every expanded row aligned at 348dp
+00:00 +4: mobile terminal keyboard layout keeps the tool row inside the reviewed row width
+00:00 +5: All tests passed!
+### test/input_modifier_utils_test.dart
+00:00 +34: shouldClearTerminalModifiersWhenRow3Collapses does not clear modifiers when row expands
+00:00 +35: shouldClearTerminalModifiersWhenRow3Collapses clears Alt state when expanded row is collapsed
+00:00 +36: All tests passed!
+### test/terminal_context_menu_test.dart
+00:01 +5: Clear empties the local view and types nothing into the peer
+00:01 +6: font size entries step the size the page renders
+00:01 +7: All tests passed!
+### test/terminal_tool_actions_test.dart
+00:00 +11: runTerminalToolAction zoom entries step the shared size and reset restores the base
+00:00 +12: the desktop terminal applies the requested text style
+00:00 +13: All tests passed!
+### test/terminal_font_size_test.dart
+00:00 +7: terminal font size owner survives the pages applying the size repeatedly
+00:00 +8: terminal font size owner rebuilds the style only when the size changed
+00:00 +9: All tests passed!

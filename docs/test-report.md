@@ -1,3 +1,64 @@
+# Final Acceptance Report — Terminal Copy/Paste, Context Menu, Tool Keys, Font-Size Zoom
+
+- **Date:** 2026-12-24
+- **Target:** commit `97ce0d4e5eb1bc98b8f03e2407fb6d428ce59d38` on branch `dev` (parent `0f548d343`), pushed to `origin/dev`
+- **Diff scope as verified:** 67 files, +1326/−25 — 9 modified Dart files under `flutter/lib/`, 1 modified Dart test, 6 new files (`flutter/lib/desktop/widgets/terminal_context_menu.dart`, `flutter/lib/models/terminal_tool_actions.dart`, 4 tests), 51 `src/lang/*.rs` files at exactly +3/−0. No `src/` Rust logic, no C++/runner, no `libs/`, no submodule change (`libs/hbb_common` still at `617c237a9`, no `+` marker in `git submodule status`).
+- **Toolchain:** Flutter 3.24.5 / Dart 3.5.4, Rust `cargo 1.85.1`
+- **Method:** executed tests, analyzer, and `cargo +1.85 check`; re-verified the three review fixes by targeted test run plus code reading; localization audited programmatically across all 51 files. No product code modified by this stage.
+
+## Check results
+
+| # | Check | Verdict | Evidence |
+|---|-------|---------|----------|
+| 1 | `flutter test` on the 8 terminal test files | **PASS** | Combined run: `00:03 +91: All tests passed!`, 0 failures. Per-file: copy_shortcut 5, mouse_handler 13, model_lifecycle 3, keyboard_utils 5, input_modifier_utils 36, context_menu 7, tool_actions 13, font_size 9 → **sum 91**, consistent with the combined run. [terminal-flutter-test.log](test-evidence/terminal-flutter-test.log) |
+| 2 | `flutter analyze` | **PASS** | `245 issues found.` — exactly the stated pre-existing baseline, so **no new findings**; `severity=error` count **0**. The 6 new files produce **0** findings. Findings on touched files are pre-existing rule classes only (33× `deprecated_member_use`, 1× `unnecessary_string_interpolations`). [terminal-flutter-analyze.log](test-evidence/terminal-flutter-analyze.log) |
+| 3a | F1 — no late-final double assignment on the font-size path | **PASS** | See detail below |
+| 3b | F2 — menu Clear is local-only | **PASS** | See detail below |
+| 3c | F3 — lang key wiring | **PASS** | See detail below; machine-audited across all 51 files in [terminal-lang-audit.log](test-evidence/terminal-lang-audit.log) |
+| 4 | Beta label removal | **PASS** | `git grep -n 'beta' -- flutter/lib` returns **one** hit: `remote_toolbar.dart:2693 text = '$text beta';` (the keyboard-translate tag, correctly retained). Zero `(beta)` occurrences remain in `flutter/lib`. The diff removes exactly 4 `(beta)` sites (terminal entries in `toolbar.dart`, `peer_card.dart`, `connection_page.dart` ×1+1). `flutter/lib/desktop/widgets/remote_toolbar.dart` and `src/ui/index.tis` are **absent from `git status`** → untouched. |
+| 5 | Build smoke | **PASS (Rust + Dart; native Windows link not run)** | `cargo +1.85 check --quiet` re-run at repo root: **exit 0** — this compiles every Rust change in the diff (the lang maps). Remaining warnings pre-existing (`src/secure_store.rs`, `src/service.rs` unused import/dead code). Dart tree compiles: analyzer 0 errors + 91 tests kernel-compile and instantiate the real widgets/pages. `flutter build windows --debug` **not** run: MSVC (`cl`) is not on PATH in this shell (needs `scripts/activate_desktop_env_windows.ps1`), and the diff changes no C++ runner, no `windows/` build script and no Rust logic — see gap note. [terminal-cargo-check.log](test-evidence/terminal-cargo-check.log) |
+| 6 | Diff hygiene / stray files | **PASS** | Before staging, `git status --porcelain --untracked-files=all` showed exactly the 6 feature files as untracked and nothing else; all build/log junk (`flutter/build/`, `__pycache__/`, `.pytest_cache/`, `flutter/flutter_0*.log`, `.dart_tool/`) is gitignored (`!!`). Staged set = 67 files (11 `flutter/lib` + 5 `flutter/test` + 51 `src/lang`), unstaged leftovers empty. Line endings consistent: index stores LF for both existing and new Dart files (`core.autocrlf=true`, `.gitattributes` present). |
+
+### 3a. F1 — font-size owner (confirmed fixed)
+
+- `flutter/lib/desktop/pages/terminal_page.dart:56` declares `late final TerminalFontSize _fontSize = TerminalFontSize(...)` — the only occurrence of `_fontSize` in the file besides two reads (`:224` `textStyle: _fontSize.style`, `:230` `fontSize: _fontSize`). **No second assignment exists**, so no `LateInitializationError` path remains.
+- Repeat-application guard: `terminal_tool_actions.dart:124–131` `apply()` returns `false` before touching `size`, the cached `_style`, or `_onChanged` when `clamped == size`. `style` is cached (`:120`) because xterm compares `TerminalStyle` by identity.
+- Test evidence (run in isolation, 9/9 pass): `ignores a repeat application of the same size`, `survives the pages applying the size repeatedly`, `rebuilds the style only when the size changed`, plus `reset returns to the base and drifts nothing on repeat`. The menu-level test drives increase→increase→decrease→reset and asserts the reported sequence `[15.0, 17.0, 15.0, 13.0]` — no drift.
+
+### 3b. F2 — Clear is local-only (confirmed fixed)
+
+- Production path: `terminal_tool_actions.dart:84–88` `clearTerminalView()` → `controller.clearSelection()` first (comment: anchored selection would point at lines the clear removes), then `terminal.write(kTerminalClearSequence)` where `kTerminalClearSequence = '\x1b[3J\x1b[H\x1b[2J'` (`:9`) — erase-scrollback + home + erase-display fed into the **local** emulator. No `sendInput`/FFI write on this path. `runTerminalToolAction` dispatches `case ...clear:` to exactly this helper (`:157–158`), i.e. the menu and the mobile tool row share it.
+- `test/terminal_tool_actions_test.dart:178` `Clear empties the local view and types nothing into the peer`: pre-asserts scrollback exists (`buffer.height > viewHeight`), then asserts `buffer.height == viewHeight` (viewport/scrollback erased), `controller.selection` **isNull** (selection gone), `model.debugBufferedInputCount == 0` (**nothing queued to the peer**), and a follow-up Select All yields empty text.
+- `test/terminal_context_menu_test.dart:221` same test through the real menu widget: asserts `model.sent` **isEmpty** plus the buffer/selection and empty-Select-All checks.
+
+### 3c. F3 — lang key wiring (confirmed fixed)
+
+- All 51 changed files: numstat **3/0** (pure appends, no existing entry modified), `git diff --check` exit **0**.
+- Added lines are exactly 51× `("Increase font size", …)`, 51× `("Decrease font size", …)`, 51× `("Reset font size", …)`; added lines not matching those three keys: **0**. Position check: in **all 51** files the three keys are the last three entries of the map literal.
+- Spot-checks: `de.rs` „Schriftgröße erhöhen/verringern/zurücksetzen", `fr.rs` „Augmenter/Diminuer/Réinitialiser la taille de la police", `pl.rs` „Zwiększ/Zmniejsz/Zresetuj rozmiar czcionki" — all correct and non-empty; `ur.rs` left empty as expected.
+- `template.rs` values are `""` (required by the repo localization rule); `en.rs` **untouched** (keys already are the English display text, so no entry needed). Keys use sentence case per `AGENTS.md`.
+- Byte-level: all 51 files remain CRLF and the added lines use CRLF; BOM state identical to `HEAD` for every file (48/51 have BOM, none added or removed). Coverage: 44 files translated 3/3, 7 left empty (`ge`, `gu`, `ml`, `sc`, `ta`, `ur`, plus `template.rs`).
+- Syntax: `rustfmt --edition 2021` parsed all 51 changed files — **0 failures**; and `cargo +1.85 check` (check 5) compiles them.
+
+## Defects found
+
+**None.** No check failed, and the three review findings (F1, F2, F3) are verified fixed on this target.
+
+## Verification gaps (documented, not failures)
+
+1. **Live-session behavior** — right-click menu rendering/position against a real connection, paste into an actual remote shell, device runs on real hardware, and the persisted font size surviving a real app restart. None are reachable in this environment; the assertions above run against an in-process `TerminalModel`/widget harness with a fake FFI, so peer silence is proven at the model boundary rather than on the wire.
+2. **Native Windows link step** — `flutter build windows --debug` was not executed (MSVC env not loaded in this shell). Residual risk is low and specifically bounded: the diff touches no C++, no `flutter/windows/`, and no Rust logic, and the Rust crate including all lang maps does compile (`cargo +1.85 check` exit 0).
+
+## Verdict: **PASS**
+
+Checks 1–4 all pass with the required evidence, and `cargo +1.85 check` re-confirms the only Rust-side change compiles. 91/91 tests green, analyzer at the exact 245-issue baseline with zero errors and zero findings in new files, F1/F2/F3 re-verified, beta labels gone from all terminal entry points with the unrelated `remote_toolbar.dart` tag correctly preserved, and the diff strictly scoped to the 67 feature files. Committed as `97ce0d4e5` and pushed to `origin/dev` (`0f548d343..97ce0d4e5`). Recommend one manual desktop pass for the live-session items in gap 1 before release.
+
+---
+
+# Archived — Final Acceptance Report: Desktop Server Connection Profiles (2026-12-23)
+
+*Superseded as the current acceptance record by the report above; retained because its evidence logs under `docs/test-evidence/` remain referenced. Original stages: final acceptance, verify-installer, runtime-smoke (verdict: ACCEPT / READY FOR USER INSTALL / CLEAN WITHIN REACHABLE SCOPE).*
+
 # Final Acceptance Report — Desktop Server Connection Profiles
 
 - **Date:** 2026-12-23

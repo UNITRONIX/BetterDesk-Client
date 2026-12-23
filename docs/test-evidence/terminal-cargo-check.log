@@ -1,0 +1,6 @@
+# cargo +1.85 check --quiet at repo root (2026-12-24) — CARGO_CHECK_EXIT=0
+# warnings below are pre-existing (src/secure_store.rs, src/service.rs); no src/ Rust logic changed in this commit
+      1 warning: unused import: `librustdesk::*`
+      1 warning: function `preview` is never used
+      1 warning: function `diagnostics_json` is never used
+      1 warning: constant `DEVICE_TOKEN` is never used
