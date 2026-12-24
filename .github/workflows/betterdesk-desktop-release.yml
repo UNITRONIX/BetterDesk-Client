@@ -578,7 +578,9 @@ jobs:
             echo "### Development changes"
             echo
             if git rev-parse --verify "${PREV}" >/dev/null 2>&1 || git cat-file -e "${PREV}^{commit}" 2>/dev/null; then
-              git log --pretty=format:'- %s (%h)' "${RANGE}" | head -n 80
+              # `-n 80` instead of piping to head: under `set -o pipefail` a
+              # closed pipe kills git log with SIGPIPE (141) and aborts the step.
+              git log -n 80 --pretty=format:'- %s (%h)' "${RANGE}"
               echo
             else
               git log --pretty=format:'- %s (%h)' -n 20
@@ -663,6 +665,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
+          # Without this the tag lands on the repository default branch, which is
+          # stale for dev pushes and breaks the `git describe` changelog range.
+          target_commitish: ${{ github.sha }}
           name: ${{ needs.prepare.outputs.release_name }}
           body_path: release-notes.md
           prerelease: ${{ needs.prepare.outputs.is_dev == 'true' }}
@@ -720,6 +725,7 @@ jobs:
           else
             gh release create "${SUPPORT_TAG}" out/* \
               --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
               --title "${title}" \
               --notes-file support-companion-notes.md \
               "${PRERELEASE_ARGS[@]}"
