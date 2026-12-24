@@ -40,6 +40,10 @@ on:
         description: "Build the macOS arm64 legs. Off for dev pushes: GitHub often fails to assign a macos-15 runner, and a cancelled leg turns the run red."
         type: boolean
         default: true
+      macos-x64:
+        description: "Build the macOS x86_64 legs. Off for dev pushes: GitHub often fails to assign a macos-15-intel runner, and a cancelled leg turns the run red."
+        type: boolean
+        default: true
 
 env:
   # Keep 1.75 on desktop Flutter/Windows (ABI / historical constraints from upstream).
@@ -578,14 +582,15 @@ jobs:
     needs: [generate-bridge]
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
+      enabled: ${{ steps.select.outputs.enabled }}
     steps:
       - id: select
-        # Dev pushes skip the arm64 leg. GitHub frequently fails to assign a
-        # `macos-15` runner ("not acquired by Runner of type hosted"), the leg is
-        # cancelled, and GitHub counts a cancelled leg as a failure even with
-        # `continue-on-error` — so the whole run, and the badge, went red while every
-        # other platform shipped. main and tags still build it, which is where the
-        # arm64 artifact actually matters.
+        # Dev pushes skip both macOS legs. GitHub frequently fails to assign a
+        # `macos-15` or `macos-15-intel` runner ("not acquired by Runner of type
+        # hosted"), the leg is cancelled, and GitHub counts a cancelled leg as a
+        # failure even with `continue-on-error` — so the whole run, and the badge,
+        # went red while every other platform shipped. main and tags still build
+        # both, which is where the macOS artifacts actually matter.
         #
         # Built here rather than with matrix `exclude`/job `if` because neither can
         # read both `inputs` and `matrix` at once.
@@ -593,18 +598,32 @@ jobs:
           set -euo pipefail
           intel='{"target":"x86_64-apple-darwin","os":"macos-15-intel","vcpkg-triplet":"x64-osx","extra-build-args":"","arch":"x86_64"}'
           arm='{"target":"aarch64-apple-darwin","os":"macos-15","vcpkg-triplet":"arm64-osx","extra-build-args":"--screencapturekit","arch":"aarch64"}'
+          selected=()
+          if [ "${{ inputs.macos-x64 }}" = "false" ]; then
+            echo "Skipping macOS x86_64 for this run."
+          else
+            selected+=("${intel}")
+          fi
           if [ "${{ inputs.macos-arm64 }}" = "false" ]; then
             echo "Skipping macOS arm64 for this run."
-            echo "jobs={\"job\":[${intel}]}" >> "${GITHUB_OUTPUT}"
           else
-            echo "Building both macOS legs."
-            echo "jobs={\"job\":[${intel},${arm}]}" >> "${GITHUB_OUTPUT}"
+            selected+=("${arm}")
+          fi
+          if [ ${#selected[@]} -eq 0 ]; then
+            echo "No macOS legs selected for this run."
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "jobs={\"job\":[]}" >> "${GITHUB_OUTPUT}"
+          else
+            joined="$(IFS=,; echo "${selected[*]}")"
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+            echo "jobs={\"job\":[${joined}]}" >> "${GITHUB_OUTPUT}"
           fi
 
   build-for-macOS:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [macos-matrix]
+    if: needs.macos-matrix.outputs.enabled == 'true'
     # A healthy macOS build takes 33-50 min. Without a limit, a hung `brew install`
     # keeps the job (and the release) waiting for the 6h default. Ending it as
     # `cancelled` instead feeds the packaging tolerance for an unassigned/failed-to-

@@ -210,7 +210,8 @@ fn read_overlay() -> Option<&'static [u8]> {
     if blob_len == 0 || blob_len as u64 > size - 16 {
         return None;
     }
-    file.seek(SeekFrom::Start(size - 16 - blob_len as u64)).ok()?;
+    file.seek(SeekFrom::Start(size - 16 - blob_len as u64))
+        .ok()?;
     let mut blob = vec![0u8; blob_len];
     file.read_exact(&mut blob).ok()?;
     Some(Box::leak(blob.into_boxed_slice()))
