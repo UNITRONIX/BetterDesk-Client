@@ -64,6 +64,13 @@ manifest = {
     "sku": "betterdesk-support",
     "generic": True,
     "external_config": False,
+    # The console embeds the signed profile and attested instance key into the
+    # released installer when it builds a per-instance package. Releases built
+    # before the bootstrap/overlay support must not be offered for Quick Support.
+    "quick_support": {
+        "config_bootstrap": True,
+        "repack_formats": ["exe", "deb", "rpm", "pkg.tar.zst", "dmg"],
+    },
     "source_commit": os.environ["SOURCE_COMMIT"],
     "note": (
         "Incoming-only Support Agent installers. The server profile and the "

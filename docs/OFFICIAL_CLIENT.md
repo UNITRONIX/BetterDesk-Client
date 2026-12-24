@@ -240,9 +240,23 @@ Quick Support is no longer a separate build. An agent is a **released installer*
 2. The **server** signs the profile with its instance key and publishes an attestation of
    that key signed by the rendezvous key (`GET /api/quick-support/instance-keys`,
    `POST /api/quick-support/sign`). The private key never leaves the server.
-3. The console assembles the package once: the released installer plus `custom.txt` and
-   `instance-key.json`. Later downloads only read the cache — they do not build.
-4. An installer is **only** `.exe`/`.msi`, `.deb`/`.rpm`, or `.dmg`. No zips or archives.
+3. The console assembles the package once and embeds `custom.txt` + `instance-key.json`
+   inside the installer (never as loose sidecars): the Windows `.exe` carries them in an
+   appended `RDPKGOV1` overlay that the portable packer merges and extracts beside the
+   binary; `.deb`/`.rpm`/`.pkg.tar.zst` are repacked with the files next to the installed
+   binary; macOS `.dmg` is repacked into `Contents/Resources` on a macOS host. Later
+   downloads only read the cache — they do not build.
+4. Installers are **only** `.exe`, `.deb`/`.rpm`/`.pkg.tar.zst`, or `.dmg`. No zips or
+   archives. Windows MSI is still published as a generic installer but is not assembled
+   per instance by the console.
+5. Quick Support assembly requires a release whose manifest carries
+   `quick_support.config_bootstrap: true` (and a client built with the instance-key
+   bootstrap + `RDPKGOV1` overlay reader). Older `support-v*` tags such as
+   `support-v1.5.2` are refused for Quick Support; import a release built from `dev`.
+
+Per-instance repacked installers are assembled by the server, not re-signed with the
+release signing key; distribute them over your trusted HTTPS console origin and re-sign
+them in your own pipeline if your policy requires an Authenticode/macOS signature.
 
 Keys are **unique per instance** and generated automatically on first use
 (`betterdesk-server/crypto/instancekeys`), stored beside the server key with `0600`

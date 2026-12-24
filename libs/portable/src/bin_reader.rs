@@ -14,6 +14,11 @@ const BIN_DATA: &[u8] = include_bytes!("../data.bin");
 #[cfg(windows)]
 const PACKAGE_RESOURCE_NAME: &str = "RDPKG";
 
+// Fallback carrier for the same payload when the base binary is not rebuilt with
+// a resource editor: [blob][u64 little-endian length]["RDPKGOV1"] appended to the
+// executable. The server appends this per-instance Quick Support profile.
+const PACKAGE_OVERLAY_MAGIC: &[u8] = b"RDPKGOV1";
+
 // 4bytes
 const LENGTH: usize = 4;
 const IDENTIFIER: &[u8] = b"rustdesk";
@@ -159,12 +164,56 @@ fn parse_package_blob(blob: Option<&'static [u8]>) -> Result<(Vec<BinaryData>, S
 
 #[cfg(windows)]
 fn read_package() -> Result<(Vec<BinaryData>, String), String> {
-    parse_package_blob(read_resource(PACKAGE_RESOURCE_NAME))
+    if let Some(resource) = read_resource(PACKAGE_RESOURCE_NAME) {
+        return parse_package_blob(Some(resource));
+    }
+    parse_package_blob(read_overlay())
 }
 
 #[cfg(not(windows))]
 fn read_package() -> Result<(Vec<BinaryData>, String), String> {
     Ok(Default::default())
+}
+
+/// Locate the per-customer blob appended to the executable:
+/// `[blob][u64 LE length]["RDPKGOV1"]`.
+fn parse_overlay_bytes(data: &[u8]) -> Option<&[u8]> {
+    const FOOTER: usize = 8 + 8;
+    if data.len() <= FOOTER || &data[data.len() - 8..] != PACKAGE_OVERLAY_MAGIC {
+        return None;
+    }
+    let mut length = [0u8; 8];
+    length.copy_from_slice(&data[data.len() - FOOTER..data.len() - 8]);
+    let length = usize::try_from(u64::from_le_bytes(length)).ok()?;
+    if length == 0 || length > data.len() - FOOTER {
+        return None;
+    }
+    Some(&data[data.len() - FOOTER - length..data.len() - FOOTER])
+}
+
+#[cfg(windows)]
+fn read_overlay() -> Option<&'static [u8]> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = std::env::current_exe().ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size <= 16 {
+        return None;
+    }
+    file.seek(SeekFrom::End(-16)).ok()?;
+    let mut footer = [0u8; 16];
+    file.read_exact(&mut footer).ok()?;
+    if &footer[8..] != PACKAGE_OVERLAY_MAGIC {
+        return None;
+    }
+    let blob_len = usize::try_from(u64::from_le_bytes(footer[..8].try_into().ok()?)).ok()?;
+    if blob_len == 0 || blob_len as u64 > size - 16 {
+        return None;
+    }
+    file.seek(SeekFrom::Start(size - 16 - blob_len as u64)).ok()?;
+    let mut blob = vec![0u8; blob_len];
+    file.read_exact(&mut blob).ok()?;
+    Some(Box::leak(blob.into_boxed_slice()))
 }
 
 // Reads an RCDATA resource out of the running image. Resources live in the mapped
@@ -304,6 +353,34 @@ mod tests {
         assert!(parse_package_blob(None).unwrap().0.is_empty());
         assert!(parse_package_blob(Some(b"damaged")).is_err());
         assert!(parse_package_blob(Some(blob(&[("./custom.txt", b"cfg")], ""))).is_err());
+    }
+
+    #[test]
+    fn reads_the_appended_overlay_payload() {
+        let payload = blob(
+            &[("./custom.txt", b"cfg"), ("./instance-key.json", b"key")],
+            "./betterdesk.exe",
+        );
+        let mut exe = b"MZ".to_vec();
+        exe.extend_from_slice(payload);
+        exe.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        exe.extend_from_slice(PACKAGE_OVERLAY_MAGIC);
+
+        let found = parse_overlay_bytes(&exe).expect("overlay footer must be detected");
+        assert_eq!(found, payload);
+        let (files, name) = parse_package_blob(Some(payload)).unwrap();
+        assert_eq!(name, "./betterdesk.exe");
+        assert_eq!(entry(&files, "./custom.txt").unwrap().raw, b"cfg");
+        assert_eq!(entry(&files, "./instance-key.json").unwrap().raw, b"key");
+    }
+
+    #[test]
+    fn ignores_missing_or_truncated_overlays() {
+        assert!(parse_overlay_bytes(b"MZ").is_none());
+        let mut bogus = b"MZ".to_vec();
+        bogus.extend_from_slice(&100u64.to_le_bytes());
+        bogus.extend_from_slice(PACKAGE_OVERLAY_MAGIC);
+        assert!(parse_overlay_bytes(&bogus).is_none());
     }
 
     #[test]
