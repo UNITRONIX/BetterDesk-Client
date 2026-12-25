@@ -28,7 +28,7 @@ on:
       tag_name:
         description: "Release tag (e.g. v1.5.0 or v1.5.0-dev-manual)"
         required: true
-        default: "v1.5.1-dev-manual"
+        default: "v1.5.2-dev-manual"
       channel:
         description: "Update channel: dev (prerelease) or stable"
         required: true

@@ -1,5 +1,5 @@
 Name:       betterdesk
-Version:    1.5.1
+Version:    1.5.2
 Release:    0
 Summary:    BetterDesk remote desktop client
 License:    GPL-3.0

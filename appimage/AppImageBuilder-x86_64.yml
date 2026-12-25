@@ -18,7 +18,7 @@ AppDir:
     id: com.unitronix.betterdesk
     name: BetterDesk
     icon: betterdesk
-    version: 1.5.1
+    version: 1.5.2
     exec: usr/share/rustdesk/betterdesk
     exec_args: $@
   apt:
