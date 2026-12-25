@@ -361,15 +361,20 @@ def gen_upgrade_info():
             else:
                 # Migrate from any version of a name-derived product. WiX 4
                 # requires Minimum or Maximum on every UpgradeVersion
-                # (WIX0044), and "any version" is expressed as a full range.
+                # (WIX0044). The ceiling is 127.255.255, not 255.255.255:
+                # the WiX 4 ICE61 validator parses majors >= 128 as negative
+                # (wixtoolset/issues#7680) and rejects the record, while any
+                # real RustDesk-based install is far below that ceiling.
                 version_range = (
-                    'Minimum="0.0.0" Maximum="255.255.255" '
+                    'Minimum="0.0.0" Maximum="127.255.255" '
                     'IncludeMinimum="yes" IncludeMaximum="yes" '
                 )
             upgrade_id = uuid.uuid5(uuid.NAMESPACE_OID, f"upgrade.{code}")
+            # ICE61: the Upgrade table allows only one record per ActionProperty;
+            # nothing reads these properties, they only carry the detect/remove flags.
             blocks.append(
                 f'{indent}<Upgrade Id="{upgrade_id}">\n'
-                f'{inner}<UpgradeVersion Property="OLD_VERSION_FOUND" {version_range}'
+                f'{inner}<UpgradeVersion Property="OLD_VERSION_FOUND_{index + 1}" {version_range}'
                 'OnlyDetect="no" IgnoreRemoveFailure="yes" MigrateFeatures="yes" />\n'
                 f'{indent}</Upgrade>\n'
             )

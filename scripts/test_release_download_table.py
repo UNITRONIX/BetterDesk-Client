@@ -196,17 +196,39 @@ def test_empty_asset_dir_is_rejected() -> None:
 SUPPORT_RELEASE_ASSETS = [
     "betterdesk-support-generic-windows-x86_64.exe",
     "betterdesk-support-generic-windows-x86_64.msi",
-    "betterdesk-support-generic-windows-x86_64.zip",
     "betterdesk-support-generic-windows-aarch64.exe",
     "betterdesk-support-generic-windows-aarch64.msi",
-    "betterdesk-support-generic-windows-aarch64.zip",
-    "betterdesk-support-generic-linux-x86_64.tar.gz",
-    "betterdesk-support-generic-linux-aarch64.tar.gz",
-    "betterdesk-support-generic-macos-x86_64.tar.gz",
+    "betterdesk-support-generic-linux-x86_64.deb",
+    "betterdesk-support-generic-linux-x86_64.rpm",
+    "betterdesk-support-generic-linux-aarch64.deb",
+    "betterdesk-support-generic-linux-aarch64.rpm",
+    "betterdesk-support-generic-macos-x86_64.dmg",
     "manifest.json",
     "manifest.sig",
     "SHA256SUMS",
 ]
+
+
+def test_support_ships_installers_only() -> None:
+    # Archives were removed from the pipeline on purpose: a support agent is
+    # something a non-technical person runs once, so every download must install
+    # by double-click or a single package-manager command. A `.zip` or `.tar.gz`
+    # in the release would silently reintroduce the "extract and arrange" step.
+    with tempfile.TemporaryDirectory() as tmp:
+        support_dir = Path(tmp)
+        for name in SUPPORT_RELEASE_ASSETS:
+            (support_dir / name).write_text("x", encoding="utf-8")
+        # A stray archive must not be classified, so it can never be linked.
+        (support_dir / "betterdesk-support-generic-windows-x86_64.zip").write_text("x", encoding="utf-8")
+        (support_dir / "betterdesk-support-generic-linux-x86_64.tar.gz").write_text("x", encoding="utf-8")
+
+        assets = gen.index_assets(support_dir, "support")
+        kinds = {kind for (_platform, _arch, kind) in assets}
+        check("portable" not in kinds, "archives must never be offered as support downloads")
+        check("deb" in kinds and "rpm" in kinds, "linux installers must be offered")
+        check("dmg" in kinds, "macOS dmg must be offered")
+        check("exe" in kinds and "msi" in kinds, "windows installers must be offered")
+
 
 
 def test_both_product_notes_include_full_and_support() -> None:
@@ -246,6 +268,7 @@ def main() -> int:
     test_every_arch_row_has_windows_and_linux()
     test_notes_keep_markdown_structure_and_utf8()
     test_both_product_notes_include_full_and_support()
+    test_support_ships_installers_only()
     if failures:
         print("release download table tests failed:", file=sys.stderr)
         for failure in failures:

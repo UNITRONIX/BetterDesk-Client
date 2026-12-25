@@ -19,6 +19,25 @@ Future<void> writeTerminalClipboard(String text) async {
   }
 }
 
+/// Returns the selected buffer text, or null when nothing is selected.
+String? terminalSelectedText(
+  Terminal terminal,
+  TerminalController controller,
+) {
+  final selection = controller.selection;
+  if (selection == null || selection.isCollapsed) return null;
+  return terminal.buffer.getText(selection);
+}
+
+Future<void> copyTerminalSelection(
+  Terminal terminal,
+  TerminalController controller,
+) async {
+  final text = terminalSelectedText(terminal, controller);
+  if (text == null) return;
+  await writeTerminalClipboard(text);
+}
+
 Map<ShortcutActivator, Intent>? platformTerminalShortcuts() {
   final platform = defaultTargetPlatform;
   if (platform == TargetPlatform.linux) {

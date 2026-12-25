@@ -592,6 +592,7 @@ UINT __stdcall TryStopDeleteService(__in MSIHANDLE hInstall)
 
     int nResult = 0;
     LPWSTR svcName = NULL;
+    LPWSTR legacyName = NULL;
     LPWSTR pwz = NULL;
     LPWSTR pwzData = NULL;
     wchar_t szExeFile[500] = { 0 };
@@ -609,6 +610,17 @@ UINT __stdcall TryStopDeleteService(__in MSIHANDLE hInstall)
     pwz = pwzData;
     hr = WcaReadStringFromCaData(&pwz, &svcName);
     ExitOnFailure(hr, "failed to read database key from custom action data: %ls", pwz);
+    legacyName = wcschr(svcName, L';');
+    if (legacyName != NULL) {
+        *legacyName = L'\0';
+        ++legacyName;
+        if (*legacyName != L'\0' && _wcsicmp(legacyName, svcName) != 0) {
+            MyStopServiceW(legacyName);
+            if (!MyDeleteServiceW(legacyName) && GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
+                WcaLog(LOGMSG_STANDARD, "Failed to delete legacy service: %ls, error: 0x%02X.", legacyName, GetLastError());
+            }
+        }
+    }
     WcaLog(LOGMSG_STANDARD, "Try stop and delete service : %ls", svcName);
 
     if (MyStopServiceW(svcName)) {

@@ -78,6 +78,7 @@ fn install_android_deps() {
 
 fn validate_embedded_support_config() {
     println!("cargo:rerun-if-env-changed=BETTERDESK_SUPPORT_CONFIG_B64");
+    println!("cargo:rerun-if-env-changed=BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY");
     println!("cargo:rerun-if-env-changed=BETTERDESK_GENERIC_SUPPORT");
 
     let Ok(value) = std::env::var("BETTERDESK_SUPPORT_CONFIG_B64") else {

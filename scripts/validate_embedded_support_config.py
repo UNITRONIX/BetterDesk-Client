@@ -8,6 +8,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -17,8 +18,19 @@ def fail(message: str) -> int:
     return 1
 
 
+def support_package_name(name: str) -> str:
+    name = name.strip()
+    prefix, separator, suffix = name.partition(" ")
+    if separator and prefix.lower() == "betterdesk":
+        name = suffix.lstrip().removeprefix("-").lstrip()
+    label = name[:120].strip()
+    return f"BetterDesk - {label}" if label and label.lower() != "betterdesk" else "BetterDesk"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--quicksupport", action="store_true")
+    parser.add_argument("--print-package-name", action="store_true")
     parser.add_argument("--payload", default="", help="Signed base64 payload")
     parser.add_argument(
         "--public-key",
@@ -67,8 +79,28 @@ def main() -> int:
         return fail("Support payload must hide server settings")
     if "default-settings" in payload:
         return fail("Support payload must not expose default-settings")
+    if "agent-name" in payload:
+        agent_name = payload["agent-name"]
+        if not isinstance(agent_name, str) or not re.fullmatch(r"[A-Za-z0-9_ -]*", agent_name):
+            return fail("agent-name must use ASCII letters, numbers, hyphens, underscores, or spaces")
+    if args.quicksupport:
+        if (
+            overrides.get("approve-mode") != "both"
+            or overrides.get("verification-method") != "use-both-passwords"
+            or overrides.get("allow-quick-support-password") != "Y"
+            or overrides.get("allow-logon-screen-password") != "N"
+        ):
+            return fail("QuickSupport must allow click approval and temporary or permanent passwords")
+        app_name = payload.get("app-name", "BetterDesk Client")
+        if not isinstance(app_name, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-](?:[A-Za-z0-9_ -]*[A-Za-z0-9_-])?", app_name
+        ):
+            return fail("Windows QuickSupport app-name must use ASCII letters, numbers, hyphens, underscores, or interior spaces")
 
-    print("Embedded Support payload: valid incoming-only profile")
+    if args.print_package_name:
+        print(support_package_name(payload["agent-name"]) if "agent-name" in payload else "")
+    else:
+        print("Embedded Support payload: valid incoming-only profile")
     return 0
 
 

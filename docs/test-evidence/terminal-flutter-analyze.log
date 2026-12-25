@@ -1,0 +1,9 @@
+# flutter analyze (2026-12-24) — baseline is 245 pre-existing issues
+245 issues found. (ran in 2.8s)
+# severity=error count:
+0
+# findings in the changed/new feature files (rule breakdown):
+     33 deprecated_member_use
+      1 unnecessary_string_interpolations
+# findings in the 6 NEW files (expect 0):
+0

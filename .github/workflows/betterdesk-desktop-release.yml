@@ -28,7 +28,7 @@ on:
       tag_name:
         description: "Release tag (e.g. v1.5.0 or v1.5.0-dev-manual)"
         required: true
-        default: "v1.5.0-dev-manual"
+        default: "v1.5.2-dev-manual"
       channel:
         description: "Update channel: dev (prerelease) or stable"
         required: true
@@ -166,6 +166,12 @@ jobs:
       upload-tag: desktop-${{ needs.prepare.outputs.tag_name }}
       version: ${{ needs.prepare.outputs.version }}
       msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      # Dev pushes skip both macOS legs: GitHub regularly fails to assign a
+      # macos-15 or macos-15-intel runner, the leg is cancelled, and a cancelled leg
+      # makes the run (and the badge) red even with continue-on-error. Stable
+      # releases still build them.
+      macos-arm64: ${{ needs.prepare.outputs.is_dev != 'true' }}
+      macos-x64: ${{ needs.prepare.outputs.is_dev != 'true' }}
       generic-support: false
     secrets: inherit
 
@@ -178,6 +184,8 @@ jobs:
       upload-tag: support-${{ needs.prepare.outputs.tag_name }}
       version: ${{ needs.prepare.outputs.version }}
       msi-revision: ${{ needs.prepare.outputs.msi_revision }}
+      macos-arm64: ${{ needs.prepare.outputs.is_dev != 'true' }}
+      macos-x64: ${{ needs.prepare.outputs.is_dev != 'true' }}
       generic-support: true
     secrets: inherit
 
@@ -200,23 +208,27 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The macOS arm64 leg is cancelled before it is scheduled (no `macos-14`
-      # runner is assigned, consistently since 8 Nov). Allow that one gap for
-      # both Full and Support matrices; any other non-success still aborts.
+      # A macOS leg can be cancelled before it is scheduled when GitHub has no
+      # hosted runner for it (seen for `macos-14` from 8 Nov, and again for both
+      # macOS labels on 11 Dec). Allow those gaps for both Full and Support
+      # matrices; a macOS leg that actually failed, or any other non-success,
+      # still aborts the release.
       - name: Check build matrix completeness
         if: needs.build-desktop.result != 'success' || needs.build-support.result != 'success'
         run: |
           set -euo pipefail
           JOBS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != null) | .name')"
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != null) | "\(.conclusion) \(.name)"')"
           echo "Non-successful jobs:"; echo "${JOBS}"
+          # Drop macOS legs that were never acquired by a runner ("cancelled"),
+          # keeping them when they ran and failed.
           OTHER="$(printf '%s\n' "${JOBS}" | grep -v '^$' \
-            | grep -v 'aarch64-apple-darwin$' || true)"
+            | grep -vE '^cancelled .*apple-darwin$' || true)"
           if [ -n "${OTHER}" ]; then
             echo "::error::Unified build matrix unfinished (desktop='${{ needs.build-desktop.result }}' support='${{ needs.build-support.result }}'); refusing to package. Also failed: ${OTHER}"
             exit 1
           fi
-          echo "::warning::Publishing without macOS arm64: no runner was assigned for that leg."
+          echo "::warning::Publishing without the macOS legs that no runner was assigned to."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -245,6 +257,7 @@ jobs:
           merge-multiple: true
 
       - name: Download Full Client macOS unsigned
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           pattern: desktop-betterdesk-unsigned-macos-*
@@ -272,19 +285,8 @@ jobs:
           path: dist-raw/windows-installers
           merge-multiple: true
 
-      - name: Download Support Windows unsigned
-        uses: actions/download-artifact@v4
-        with:
-          name: support-rustdesk-unsigned-windows-x86_64
-          path: raw/windows-x86_64
-
-      - name: Download Support Windows ARM64
-        uses: actions/download-artifact@v4
-        with:
-          name: support-rustdesk-unsigned-windows-aarch64
-          path: raw/windows-aarch64
-
       - name: Download Support macOS Intel
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: support-betterdesk-unsigned-macos-x86_64
@@ -309,6 +311,24 @@ jobs:
         with:
           pattern: support-betterdesk-*-aarch64.deb
           path: raw/linux-aarch64
+          merge-multiple: true
+
+      # RPMs let Fedora/RHEL/openSUSE users install with one command. Optional so
+      # a missing rpmbuild on the runner degrades to "not offered", not "no release".
+      - name: Download Support Linux RPMs x64
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-x86_64-rpms
+          path: raw/linux-rpms-x86_64
+          merge-multiple: true
+
+      - name: Download Support Linux RPMs ARM64
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: support-betterdesk-*-aarch64-rpms
+          path: raw/linux-rpms-aarch64
           merge-multiple: true
 
       - name: Download Support Windows installers
@@ -436,15 +456,6 @@ jobs:
           BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED: ${{ secrets.BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED }}
         run: |
           set -euo pipefail
-          # download-artifact may nest the unsigned tree one level deeper
-          for arch in x86_64 aarch64; do
-            if [ -d "raw/windows-${arch}/rustdesk" ] && [ ! -f "raw/windows-${arch}/betterdesk.exe" ] && [ ! -f "raw/windows-${arch}/rustdesk.exe" ]; then
-              shopt -s dotglob
-              mv "raw/windows-${arch}/rustdesk"/* "raw/windows-${arch}/"
-              rmdir "raw/windows-${arch}/rustdesk" 2>/dev/null || true
-              shopt -u dotglob
-            fi
-          done
           chmod +x scripts/package_support_generic.sh
           SOURCE_COMMIT="${SOURCE_COMMIT}" bash scripts/package_support_generic.sh
           if [ -z "${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED:-}" ]; then
@@ -455,23 +466,11 @@ jobs:
           BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED="${BETTERDESK_SUPPORT_RELEASE_SIGNING_SEED}" \
             python3 scripts/sign_release_manifest.py out/manifest.json out/manifest.sig
 
-      - name: Pack generator templates (clean binaries only)
+      - name: Validate release assets
         shell: bash
         run: |
           python3 scripts/test_release_download_table.py
-          python3 scripts/test_generator_contract.py
-          # macOS arm64 is optional (no runner); pack with --allow-missing so the
-          # Generator archive can ship without that leg.
-          python3 scripts/pack_generator_templates.py \
-            --dist-root dist \
-            --out dist/generator-templates \
-            --version "${VERSION}" \
-            --archive \
-            --allow-missing
-          python3 scripts/validate_generator_templates.py --root dist/generator-templates --allow-missing
-          cp dist/generator-templates-*.tar.gz dist/clean/
-          cp dist/generator-templates-*.tar.gz.sha256 dist/clean/
-          cp dist/generator-templates/manifest.json dist/clean/betterdesk-${VERSION}-generator-manifest.json
+          python3 scripts/validate_desktop_packaging.py
 
       - name: Write clean desktop manifest
         shell: bash
@@ -579,7 +578,9 @@ jobs:
             echo "### Development changes"
             echo
             if git rev-parse --verify "${PREV}" >/dev/null 2>&1 || git cat-file -e "${PREV}^{commit}" 2>/dev/null; then
-              git log --pretty=format:'- %s (%h)' "${RANGE}" | head -n 80
+              # `-n 80` instead of piping to head: under `set -o pipefail` a
+              # closed pipe kills git log with SIGPIPE (141) and aborts the step.
+              git log -n 80 --pretty=format:'- %s (%h)' "${RANGE}"
               echo
             else
               git log --pretty=format:'- %s (%h)' -n 20
@@ -605,8 +606,6 @@ jobs:
           if [ -d dist/msi-template ]; then
             cp -a dist/msi-template/. dist/notes-assets/ || true
           fi
-          cp -f dist/generator-templates-*.tar.gz dist/notes-assets/ 2>/dev/null || true
-          cp -f dist/generator-templates-*.tar.gz.sha256 dist/notes-assets/ 2>/dev/null || true
 
           python3 scripts/generate_release_download_table.py \
             --product both \
@@ -634,7 +633,6 @@ jobs:
           staged = set()
           for pattern in ("dist/clean/*", "dist/msi-template/*", "dist/feed/*", "out/*"):
               staged.update(p.name for p in Path(".").glob(pattern) if p.is_file())
-          staged.update(p.name for p in Path(".").glob("dist/generator-templates-*.tar.gz*") if p.is_file())
 
           links = re.findall(r"\[[^\]]+\]\((https://github\.com/[^)\s]+)\)", notes)
           bad = []
@@ -667,6 +665,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
+          # Without this the tag lands on the repository default branch, which is
+          # stale for dev pushes and breaks the `git describe` changelog range.
+          target_commitish: ${{ github.sha }}
           name: ${{ needs.prepare.outputs.release_name }}
           body_path: release-notes.md
           prerelease: ${{ needs.prepare.outputs.is_dev == 'true' }}
@@ -674,8 +675,6 @@ jobs:
           files: |
             dist/clean/*
             dist/msi-template/*
-            dist/generator-templates-*.tar.gz
-            dist/generator-templates-*.tar.gz.sha256
             dist/feed/*
             out/*
         env:
@@ -726,6 +725,7 @@ jobs:
           else
             gh release create "${SUPPORT_TAG}" out/* \
               --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
               --title "${title}" \
               --notes-file support-companion-notes.md \
               "${PRERELEASE_ARGS[@]}"

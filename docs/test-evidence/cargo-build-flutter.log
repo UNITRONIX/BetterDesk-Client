@@ -1,0 +1,5 @@
+$ cargo +1.85 build --features flutter   (exit 0, Finished in 41.99s)
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: `rustdesk` (bin "service") generated 1 warning (run `cargo fix --bin "service"` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 41.99s

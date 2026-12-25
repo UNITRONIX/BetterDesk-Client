@@ -149,15 +149,16 @@ pub fn goto_install() {
 pub fn install_me(_options: String, _path: String, _silent: bool, _debug: bool) {
     #[cfg(windows)]
     std::thread::spawn(move || {
-        if let Err(err) =
-            crate::platform::windows::install_me(&_options, _path, _silent, _debug)
-        {
-            log::error!("Installation failed: {err}");
-            if !_silent {
-                crate::platform::windows::message_box(&format!("Installation failed: {err}"));
+        match crate::platform::windows::install_me(&_options, _path, _silent, _debug) {
+            Ok(()) => std::process::exit(0),
+            Err(err) => {
+                log::error!("Installation failed: {err}");
+                if !_silent {
+                    crate::platform::windows::message_box(&format!("Installation failed: {err}"));
+                }
+                std::process::exit(1);
             }
         }
-        std::process::exit(0);
     });
 }
 
@@ -1498,7 +1499,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                 LocalConfig::reload_connection_mode_policy();
                                 if mode == "incoming-only" {
                                     #[cfg(feature = "flutter")]
-                                    crate::flutter::sessions::close_outgoing_sessions();
+                                    {
+                                        crate::flutter::sessions::close_outgoing_sessions();
+                                        if let Err(err) = c.send(&ipc::Data::ControllingSessionCount(0)).await {
+                                            log::trace!("Failed to report controlling session count: {err}");
+                                        }
+                                    }
                                 }
                                 let mut status = UI_STATUS.lock().unwrap();
                                 status.connection_mode = mode;

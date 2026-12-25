@@ -241,21 +241,29 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
     let Some(install_script) = PRIVILEGES_SCRIPTS_DIR.get_file("install.scpt") else {
         return false;
     };
-    let Some(install_script_body) = install_script.contents_utf8().map(correct_app_name) else {
+    let Some(mut install_script_body) = install_script.contents_utf8().map(correct_app_name) else {
         return false;
     };
+    if support_bundle_name().is_some() {
+        let prefs_name = crate::get_app_name();
+        if !valid_support_bundle_name(&prefs_name) {
+            log::error!("Invalid macOS Support preferences name");
+            return false;
+        }
+        install_script_body = install_script_body.replace("BetterDesk Client", &prefs_name);
+    }
 
     let Some(daemon_plist) = PRIVILEGES_SCRIPTS_DIR.get_file("daemon.plist") else {
         return false;
     };
-    let Some(daemon_plist_body) = daemon_plist.contents_utf8().map(correct_app_name) else {
+    let Some(daemon_plist_body) = daemon_plist.contents_utf8().map(render_launch_plist) else {
         return false;
     };
 
     let Some(agent_plist) = PRIVILEGES_SCRIPTS_DIR.get_file("agent.plist") else {
         return false;
     };
-    let Some(agent_plist_body) = agent_plist.contents_utf8().map(correct_app_name) else {
+    let Some(agent_plist_body) = agent_plist.contents_utf8().map(render_launch_plist) else {
         return false;
     };
 
@@ -372,6 +380,39 @@ fn correct_app_name(s: &str) -> String {
     s
 }
 
+fn valid_support_bundle_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-' | b'_'))
+}
+
+fn support_bundle_name() -> Option<&'static str> {
+    if !crate::has_embedded_support_profile() {
+        return None;
+    }
+    option_env!("BETTERDESK_SUPPORT_PACKAGE_NAME").filter(|name| valid_support_bundle_name(name))
+}
+
+fn render_launch_plist(template: &str) -> String {
+    let plist = correct_app_name(template);
+    match support_bundle_name() {
+        Some(bundle) => render_support_launch_plist(&plist, bundle),
+        None => plist,
+    }
+}
+
+fn render_support_launch_plist(plist: &str, bundle: &str) -> String {
+    let path = "/Applications/BetterDesk Client.app/Contents/MacOS/";
+    let support_path = format!("/Applications/{bundle}.app/Contents/MacOS/");
+    plist
+        .replace(
+            "<string>/Applications/BetterDesk Client.app/Contents/MacOS/service</string>",
+            &format!("<string>'{support_path}service'</string>"),
+        )
+        .replace(path, &support_path)
+}
+
 fn write_plist_atomically(path: &str, body: &str) -> ResultType<()> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
@@ -406,13 +447,13 @@ pub fn write_plists() -> ResultType<()> {
     let Some(daemon_plist) = PRIVILEGES_SCRIPTS_DIR.get_file("daemon.plist") else {
         bail!("daemon.plist not found in embedded resources");
     };
-    let Some(daemon_plist_body) = daemon_plist.contents_utf8().map(correct_app_name) else {
+    let Some(daemon_plist_body) = daemon_plist.contents_utf8().map(render_launch_plist) else {
         bail!("Failed to read daemon.plist");
     };
     let Some(agent_plist) = PRIVILEGES_SCRIPTS_DIR.get_file("agent.plist") else {
         bail!("agent.plist not found in embedded resources");
     };
-    let Some(agent_plist_body) = agent_plist.contents_utf8().map(correct_app_name) else {
+    let Some(agent_plist_body) = agent_plist.contents_utf8().map(render_launch_plist) else {
         bail!("Failed to read agent.plist");
     };
     write_plist_atomically(&daemon_plist_path, &daemon_plist_body)?;
@@ -466,7 +507,12 @@ pub fn uninstall_service(show_new_window: bool, sync: bool) -> bool {
                     if show_new_window {
                         std::process::Command::new("open")
                             .arg("-n")
-                            .arg(&format!("/Applications/{}.app", crate::get_app_name()))
+                            .arg(format!(
+                                "/Applications/{}.app",
+                                support_bundle_name()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(crate::get_app_name)
+                            ))
                             .spawn()
                             .ok();
                         // leave open a little time
@@ -971,6 +1017,14 @@ pub fn block_input(_v: bool) -> (bool, String) {
 
 pub fn is_installed() -> bool {
     if let Ok(p) = std::env::current_exe() {
+        if crate::has_embedded_support_profile() {
+            if let Some(bundle) = support_bundle_name() {
+                return p.starts_with(format!("/Applications/{bundle}.app/Contents/MacOS"));
+            }
+            if p.starts_with("/Applications/BetterDesk Client.app/Contents/MacOS") {
+                return true;
+            }
+        }
         return p
             .to_str()
             .unwrap_or_default()
@@ -2138,6 +2192,23 @@ pub(crate) fn get_bundle_id() -> Option<String> {
 #[cfg(test)]
 mod update_tests {
     use super::*;
+
+    #[test]
+    fn named_support_launch_plists_preserve_the_executable_names() {
+        let bundle = "BetterDesk - My Office";
+        let path = "/Applications/BetterDesk - My Office.app/Contents/MacOS";
+        let agent = render_support_launch_plist(
+            include_str!("privileges_scripts/agent.plist"),
+            bundle,
+        );
+        let daemon = render_support_launch_plist(
+            include_str!("privileges_scripts/daemon.plist"),
+            bundle,
+        );
+
+        assert!(agent.contains(&format!("<string>{path}/BetterDesk Client</string>")));
+        assert!(daemon.contains(&format!("<string>'{path}/service'</string>")));
+    }
 
     #[test]
     fn update_tree_rejects_framework_root_symlink() {

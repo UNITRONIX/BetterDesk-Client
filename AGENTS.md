@@ -10,7 +10,7 @@
 - Connection model (BetterDesk / P2P / LAN / API): [docs/CONNECTIVITY.md](docs/CONNECTIVITY.md).
 - Official BetterDesk client (no public rustdesk.com, Generator bake-in): [docs/OFFICIAL_CLIENT.md](docs/OFFICIAL_CLIENT.md).
 - Client API layers (HTTP / FFI / IPC): [docs/CLIENT_API.md](docs/CLIENT_API.md).
-- CI builds **desktop agents** (Windows / Linux / macOS) and publishes a **unified** Full Client + generic incoming-only Support Agent release through [`.github/workflows/betterdesk-desktop-release.yml`](.github/workflows/betterdesk-desktop-release.yml) (tags `v*`, plus companion `support-v*` for panel import). Embedded per-customer Support builds use [`support-build.yml`](.github/workflows/support-build.yml).
+- CI builds **desktop agents** (Windows / Linux / macOS) and publishes a **unified** Full Client + generic incoming-only Support Agent release through [`.github/workflows/betterdesk-desktop-release.yml`](.github/workflows/betterdesk-desktop-release.yml) (tags `v*`, plus companion `support-v*` for panel import). Quick Support packages are **not** compiled per customer: the console assembles a released installer with a per-instance signed profile.
 - Required submodule: `git submodule update --init --recursive` for `libs/hbb_common`.
 
 ## Project Layout

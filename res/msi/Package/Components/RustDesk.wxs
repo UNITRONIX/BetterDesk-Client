@@ -18,8 +18,11 @@
 		<CustomAction Id="CreateStartService.SetParam" Return="check" Property="CreateStartService" Value="$(var.InstallName);&quot;[INSTALLFOLDER_INNER]$(var.Executable)&quot; --service" />
 		<CustomAction Id="TryStopDeleteService.SetParam" Return="check" Property="TryStopDeleteService" Value="$(var.InstallName);$(var.LegacyServiceName)" />
 
-		<CustomAction Id="LaunchApp" ExeCommand="" Return="asyncNoWait" FileRef="App.exe" />
-		<CustomAction Id="LaunchAppTray" ExeCommand=" --tray" Return="asyncNoWait" FileRef="App.exe" />
+		<!-- Launched by path instead of FileRef: a type 210 action takes the program from
+		the install transaction's source, and when a maintenance mode does not copy
+		App.exe it fails the whole operation with error 2753. -->
+		<CustomAction Id="LaunchApp" Directory="INSTALLFOLDER_INNER" ExeCommand="&quot;$(var.Executable)&quot;" Return="asyncNoWait" />
+		<CustomAction Id="LaunchAppTray" Directory="INSTALLFOLDER_INNER" ExeCommand="&quot;$(var.Executable)&quot; --tray" Return="asyncNoWait" />
 		<Property Id="TerminateProcesses" Value="AppTest.exe" />
 		<CustomAction Id="TerminateProcesses.SetParam" Return="check" Property="TerminateProcesses" Value="$(var.Executable)" />
 		<CustomAction Id="TerminateBrokers.SetParam" Return="check" Property="TerminateProcesses" Value="RuntimeBroker_rustdesk.exe" />

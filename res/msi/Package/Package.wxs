@@ -8,7 +8,10 @@
 
 		<SummaryInformation Keywords="Installer" Description="$(var.Description)" Codepage="!(loc.SummaryCodepage)" />
 
-		<!--<PropertyRef Id="UpgradesFile" />-->
+		<!-- Keep the generated Upgrades.wxs fragment: without this ref WiX v4 trims the
+		     fragment and the legacy UpgradeCodes from preprocess.py never reach the MSI,
+		     so old per-product installs (and their stale payload files) survive. -->
+		<PropertyRef Id="UpgradesFile" />
 
 		<PropertyRef Id="AddRemovePropertiesFile" />
 

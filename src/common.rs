@@ -1238,10 +1238,7 @@ pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String>
         ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
         ["UNITRONIX", "BetterDesk-Client", "releases", "tag", release_id] => *release_id,
         ["UNITRONIX", "BetterDesk-Client", "releases", "tag", release_id, ""] => *release_id,
-        _ => bail!(
-            "Update URL is not a known release tag URL: {}",
-            update_url
-        ),
+        _ => bail!("Update URL is not a known release tag URL: {}", update_url),
     };
     if release_id.is_empty()
         || release_id == "."
@@ -1392,6 +1389,9 @@ pub fn get_api_server(api: String, custom: String) -> String {
     if Config::no_register_device() {
         return "".to_owned();
     }
+    if crate::hbbs_http::betterdesk::uses_instance_enrollment() {
+        return api.trim_end_matches('/').to_owned();
+    }
     // A previously resolved base already accounts for HTTPS-only servers; using it keeps
     // synchronous callers (account, address book) on the same endpoint as background sync.
     if api.is_empty() {
@@ -1423,7 +1423,7 @@ fn get_api_server_(api: String, custom: String) -> String {
         return api.to_owned();
     }
     let s0 = get_custom_rendezvous_server(custom);
-        if !s0.is_empty() {
+    if !s0.is_empty() {
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
             return format!("http://{}:{}", s, config::RENDEZVOUS_PORT - 2);
@@ -2668,10 +2668,63 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 const EMBEDDED_SUPPORT_CONFIG_B64: Option<&str> = option_env!("BETTERDESK_SUPPORT_CONFIG_B64");
 const GENERIC_SUPPORT_BUILD: Option<&str> = option_env!("BETTERDESK_GENERIC_SUPPORT");
 
+pub fn has_embedded_support_profile() -> bool {
+    EMBEDDED_SUPPORT_CONFIG_B64.is_some_and(|profile| !profile.trim().is_empty())
+}
+
+#[cfg(feature = "flutter")]
+pub fn get_display_app_name() -> String {
+    let app_name = get_app_name();
+    if !is_generic_support_client() && !has_embedded_support_profile() {
+        return app_name;
+    }
+
+    let settings = config::HARD_SETTINGS.read().unwrap();
+    format_support_display_name(
+        settings
+            .get("agent-name")
+            .map_or_else(|| support_name_suffix(&app_name), String::as_str),
+    )
+}
+
+#[cfg(any(feature = "flutter", windows))]
+fn support_name_suffix(app_name: &str) -> &str {
+    match app_name {
+        "BetterDesk Client" | "BetterDesk Support Agent" => "",
+        name => name,
+    }
+}
+
+#[cfg(any(feature = "flutter", windows))]
+fn format_support_display_name(name: &str) -> String {
+    let name = name.trim();
+    let suffix = match name.split_once(' ') {
+        Some((base, suffix)) if base.eq_ignore_ascii_case("BetterDesk") => {
+            let suffix = suffix.trim_start();
+            suffix.strip_prefix('-').unwrap_or(suffix).trim_start()
+        }
+        _ => name,
+    };
+    let label: String = suffix
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(120)
+        .collect();
+    let label = label.trim();
+    if label.is_empty() || label.eq_ignore_ascii_case("BetterDesk") {
+        "BetterDesk".to_owned()
+    } else {
+        format!("BetterDesk - {label}")
+    }
+}
+
 /// Returns true for the GitHub-built generic Support Agent. It is permanently
 /// incoming-only, but receives its server endpoints during first-run pairing.
 pub fn is_generic_support_client() -> bool {
-    matches!(GENERIC_SUPPORT_BUILD.map(str::trim), Some("1" | "true" | "yes"))
+    matches!(
+        GENERIC_SUPPORT_BUILD.map(str::trim),
+        Some("1" | "true" | "yes")
+    )
 }
 
 /// Loads the signed Support configuration compiled into this binary.
@@ -2688,7 +2741,14 @@ pub fn load_embedded_support_client() -> bool {
         return false;
     }
 
-    read_custom_client(config);
+    if let Some(key) = option_env!("BETTERDESK_EMBEDDED_SUPPORT_SIGNING_PUBLIC_KEY")
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        read_custom_client_with_key(config, key);
+    } else {
+        read_custom_client(config);
+    }
     if !config::is_permanent_incoming_only() {
         log::error!(
             "Embedded BetterDesk Support config was rejected: \
@@ -2702,11 +2762,15 @@ pub fn load_custom_client() {
     if load_embedded_support_client() {
         return;
     }
+    // A generic Support Agent build applies its incoming-only defaults first, then
+    // keeps reading `custom.txt`. The profile a Quick Support package carries is
+    // what binds the agent to one instance: its server, its relay key, and the
+    // attested signing key. Returning here instead would ignore that profile
+    // entirely and leave every agent unconfigured.
     if is_generic_support_client() {
         apply_custom_client_map(
             br#"{"app-name":"BetterDesk Support Agent","conn-type":"incoming","disable-settings":"N","disable-installation":"Y","override-settings":{"hide-server-settings":"N","hide-help-cards":"Y"}}"#,
         );
-        return;
     }
 
     #[cfg(debug_assertions)]
@@ -2720,6 +2784,17 @@ pub fn load_custom_client() {
         enable_hybrid_connection_mode_default();
         return;
     };
+
+    // Pin the instance signing key before reading the profile. The profile is
+    // verified with that key, and the key cannot come from the network at this
+    // point, so a Quick Support package carries it in a small attested file.
+    // A full client has no such file and keeps the compiled-in key.
+    match crate::hbbs_http::betterdesk::apply_instance_key_bootstrap(&path) {
+        Ok(true) => {}
+        Ok(false) => {}
+        Err(err) => log::warn!("{err}"),
+    }
+
     #[cfg(target_os = "macos")]
     let path = path.join("../Resources");
     let path = path.join("custom.txt");
@@ -2824,6 +2899,40 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    const BETTERDESK_KEY: &str = include_str!("../res/betterdesk/custom-client-signing.pub");
+
+    // Prefer the pinned per-instance key: a Quick Support profile is signed by
+    // the instance that built it, and only that instance's key is meaningful.
+    // The compiled-in key remains as a fallback so packages issued before key
+    // pinning existed keep working.
+    if let Some(pk) = crate::hbbs_http::betterdesk::pinned_profile_key() {
+        if let Some(verified) = try_read_custom_client_with_pubkey(config, &pk) {
+            apply_custom_client_map(&verified);
+            return;
+        }
+        log::debug!("profile did not verify with the pinned instance key; trying the build key");
+    }
+
+    read_custom_client_with_key(config, BETTERDESK_KEY);
+}
+
+/// Verify `config` against one public key and return the payload on success.
+///
+/// Returns None (without logging an error) when the payload does not verify, so
+/// a caller can try another key before deciding the profile is invalid.
+fn try_read_custom_client_with_pubkey(
+    config: &str,
+    pk: &hbb_common::sodiumoxide::crypto::sign::PublicKey,
+) -> Option<Vec<u8>> {
+    let config = config.trim();
+    if config.is_empty() || config.starts_with('{') {
+        return None;
+    }
+    let data = decode64(config).ok()?;
+    hbb_common::sodiumoxide::crypto::sign::verify(&data, pk).ok()
+}
+
+fn read_custom_client_with_key(config: &str, key: &str) {
     let config = config.trim();
     if config.is_empty() {
         return;
@@ -2839,11 +2948,7 @@ pub fn read_custom_client(config: &str) {
         log::error!("Failed to decode custom client config");
         return;
     };
-    // Prefer BetterDesk OEM pubkey (res/betterdesk/custom-client-signing.pub).
-    // Generate with scripts/generate_custom_client_signing_key.py for the panel Generator.
-    const BETTERDESK_KEY: &str =
-        include_str!("../res/betterdesk/custom-client-signing.pub");
-    let key = BETTERDESK_KEY.trim();
+    let key = key.trim();
     if key.is_empty() {
         log::error!("BetterDesk custom-client signing public key is empty; use plain JSON custom.txt or generate keys");
         return;
@@ -2870,6 +2975,18 @@ fn apply_custom_client_map(data: &[u8]) {
     if let Some(app_name) = data.remove("app-name") {
         if let Some(app_name) = app_name.as_str() {
             *config::APP_NAME.write().unwrap() = app_name.to_owned();
+        }
+    }
+
+    #[cfg(windows)]
+    if has_embedded_support_profile() {
+        let name = match data.get("agent-name").and_then(serde_json::Value::as_str) {
+            Some(suffix) => format_support_display_name(suffix),
+            None => format_support_display_name(support_name_suffix(&get_app_name())),
+        };
+        match crate::platform::validate_install_app_name(&install_app_name_from_display(&name)) {
+            Ok(()) => *config::APP_NAME.write().unwrap() = name,
+            Err(err) => log::error!("Invalid Windows Support installation name: {err}"),
         }
     }
 
@@ -3587,6 +3704,12 @@ mod tests {
 
     #[test]
     fn test_get_tcp_proxy_addr_normalizes_bare_ipv6_host() {
+        // A custom-client profile applied by another test would leave
+        // `custom-rendezvous-server` in OVERWRITE_SETTINGS, which outranks the value
+        // set below. Take the same lock and restore the same maps.
+        let _lock = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _settings = SettingsRestoreGuard::new();
+
         struct RestoreCustomRendezvousServer(String);
 
         impl Drop for RestoreCustomRendezvousServer {
@@ -3786,5 +3909,134 @@ mod tests {
         let combined_mask = MOUSE_TYPE_DOWN | ((MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT) << 3);
         assert_eq!(combined_mask & MOUSE_TYPE_MASK, MOUSE_TYPE_DOWN);
         assert_eq!(combined_mask >> 3, MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT);
+    }
+
+    /// Guards every settings map across tests that apply a custom client profile.
+    static CUSTOM_CLIENT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Restores the three global settings maps a custom-client profile mutates.
+    ///
+    /// `read_custom_client_with_key` writes `HARD_SETTINGS` and `OVERWRITE_SETTINGS`,
+    /// and `OVERWRITE_SETTINGS` wins in `Config::get_option`. Tests share one process,
+    /// so a test that leaks the override map poisons unrelated tests that read the
+    /// same key (e.g. `test_get_tcp_proxy_addr_normalizes_bare_ipv6_host`).
+    struct SettingsRestoreGuard {
+        hard: HashMap<String, String>,
+        overwrite: HashMap<String, String>,
+        defaults: HashMap<String, String>,
+    }
+
+    impl SettingsRestoreGuard {
+        fn new() -> Self {
+            Self {
+                hard: config::HARD_SETTINGS.read().unwrap().clone(),
+                overwrite: config::OVERWRITE_SETTINGS.read().unwrap().clone(),
+                defaults: config::DEFAULT_SETTINGS.read().unwrap().clone(),
+            }
+        }
+    }
+
+    impl Drop for SettingsRestoreGuard {
+        fn drop(&mut self) {
+            *config::HARD_SETTINGS.write().unwrap() = self.hard.clone();
+            *config::OVERWRITE_SETTINGS.write().unwrap() = self.overwrite.clone();
+            *config::DEFAULT_SETTINGS.write().unwrap() = self.defaults.clone();
+        }
+    }
+
+    /// Sign a custom-client profile the way the panel does: base64(sig || json).
+    fn sign_custom_client_profile(profile: &str, sk: &sign::SecretKey) -> String {
+        let signed = sign::sign(profile.as_bytes(), sk);
+        encode64(signed)
+    }
+
+    /// A signed profile carrying `conn-type: incoming` must put the binary into
+    /// permanent incoming-only mode. This is the contract the Quick Support
+    /// packaging path relies on: the panel signs a profile at runtime instead of
+    /// rebuilding the client, so `custom.txt` has to reach HARD_SETTINGS.
+    #[test]
+    fn signed_custom_client_profile_enables_incoming_only() {
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = SettingsRestoreGuard::new();
+
+        let (pk, sk) = sign::gen_keypair();
+        let profile = r#"{"app-name":"BetterDesk Quick Support","conn-type":"incoming","disable-settings":"Y","override-settings":{"custom-rendezvous-server":"desk.example.com","relay-server":"desk.example.com","api-server":"https://desk.example.com","key":"test-key"}}"#;
+
+        read_custom_client_with_key(&sign_custom_client_profile(profile, &sk), &encode64(pk.0));
+
+        assert!(
+            config::is_permanent_incoming_only(),
+            "signed conn-type:incoming did not reach HARD_SETTINGS"
+        );
+        assert!(config::is_incoming_only(), "incoming-only mode not active");
+        assert_eq!(
+            config::HARD_SETTINGS
+                .read()
+                .unwrap()
+                .get("conn-type")
+                .map(String::as_str),
+            Some("incoming")
+        );
+        assert_eq!(
+            config::HARD_SETTINGS
+                .read()
+                .unwrap()
+                .get("disable-settings")
+                .map(String::as_str),
+            Some("Y")
+        );
+        // Server settings land in the override map, not HARD_SETTINGS.
+        assert_eq!(
+            config::OVERWRITE_SETTINGS
+                .read()
+                .unwrap()
+                .get("custom-rendezvous-server")
+                .map(String::as_str),
+            Some("desk.example.com")
+        );
+    }
+
+    /// A profile signed by a different key must be rejected and must not upgrade
+    /// the binary's mode. Without this, anyone who can drop a custom.txt beside
+    /// the executable could turn a Quick Support agent into a full client.
+    #[test]
+    fn custom_client_profile_with_wrong_key_is_rejected() {
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = SettingsRestoreGuard::new();
+
+        let (trusted_pk, _trusted_sk) = sign::gen_keypair();
+        let (_other_pk, attacker_sk) = sign::gen_keypair();
+        let profile = r#"{"conn-type":"incoming"}"#;
+
+        read_custom_client_with_key(
+            &sign_custom_client_profile(profile, &attacker_sk),
+            &encode64(trusted_pk.0),
+        );
+
+        assert!(
+            !config::is_permanent_incoming_only(),
+            "profile signed by an untrusted key was applied"
+        );
+        assert!(config::HARD_SETTINGS
+            .read()
+            .unwrap()
+            .get("conn-type")
+            .is_none());
+    }
+
+    /// Release builds must ignore a plain, unsigned profile: `apply_custom_client_map`
+    /// is only reachable for `{`-prefixed input behind `debug_assertions`.
+    #[test]
+    fn unsigned_custom_client_profile_is_ignored_in_release() {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let _guard = CUSTOM_CLIENT_TEST_LOCK.lock().unwrap();
+        let _restore = SettingsRestoreGuard::new();
+
+        let (pk, _sk) = sign::gen_keypair();
+        read_custom_client_with_key(r#"{"conn-type":"incoming"}"#, &encode64(pk.0));
+
+        assert!(!config::is_permanent_incoming_only());
     }
 }

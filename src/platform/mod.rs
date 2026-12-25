@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 
 // Restrict names because installers interpolate them into privileged scripts and paths.
 #[cfg(any(windows, target_os = "macos"))]
-fn validate_install_app_name(app_name: &str) -> ResultType<()> {
+pub(crate) fn validate_install_app_name(app_name: &str) -> ResultType<()> {
     let mut bytes = app_name.bytes();
     let Some(first) = bytes.next() else {
         hbb_common::bail!("Application name must not be empty.");
@@ -253,7 +253,7 @@ mod tests {
         ] {
             assert!(validate_install_app_name(app_name).is_ok(), "{app_name}");
         }
-        for app_name in ["", "Rust.Desk", "Rust Desk", "RüstDesk", "RustDesk;touch"] {
+        for app_name in ["", "Rust.Desk", "Rust Desk", " RustDesk", "RustDesk ", "RüstDesk", "RustDesk;touch"] {
             assert!(validate_install_app_name(app_name).is_err(), "{app_name}");
         }
 

@@ -1,0 +1,37 @@
+Installer verification evidence (verify-installer stage, 2026-12-23)
+
+ARTIFACT
+- betterdesk-1.5.1-install.exe: 24,605,696 bytes, 2026-12-23 01:17:19 +0100
+- VersionInfo: FileVersion 1.5.1, ProductVersion 1.5.1, FileDescription "RustDesk Remote Desktop", ProductName "RustDesk"
+- Get-AuthenticodeSignature: NotSigned
+
+VERSION CONSISTENCY
+- Cargo.toml:3  version = "1.5.1"
+- flutter/pubspec.yaml:19  version: 1.5.1+69
+- src/version.rs  pub const VERSION: &str = "1.5.1";  BUILD_DATE "2026-12-23 01:07"
+- flutter/build/windows/x64/runner/Release/betterdesk.exe: FileVersion/ProductVersion 1.5.1+69, FileDescription "BetterDesk Client", built 01:14
+- Source mtimes (round 5): server_profiles.dart 00:54:05, src/flutter.rs 00:54:12, src/server_profiles.rs 00:54:12 — all before BUILD_DATE 01:07
+
+ROUND-5 FIXES IN TREE
+- FIX 1: flutter/lib/desktop/widgets/server_profiles.dart:354-362 — affectsActive = entry.name == state.active; probes _testProfileServers(entry) then session confirm before upsert
+- FIX 2: src/flutter.rs:2354-2359 has_any_sessions() (!SESSIONS.is_empty()); src/server_profiles.rs:136-151 has_active_sessions() = has_any_sessions() || 6 conn-type checks
+
+PAYLOAD (libs/portable/data.bin, 23,743,021 bytes, 2026-12-23 01:16; brotli-compressed entries, per-entry md5)
+- .\librustdesk.dll   decompressed 37,118,976 B, md5 e32f083d01bbee7ba3cd02e6e1d05a59 == target/release/librustdesk.dll md5 == build-report claim
+- .\betterdesk.exe    decompressed 482,816 B, md5 e7ec433fd19b12910ba5f4833236a902 == Release bundle exe md5
+- .\data\app.so       decompressed 13,501,344 B, md5 14966e88d8c9fae3b1812246ebf47525 == entry md5
+- Dart strings PRESENT in app.so: "Server profiles", "Switch server profile", "Switching servers will end the current connection", "Add profile", "Edit profile", "Delete profile", "Active profile", "Profile name", "Could not switch server profile", "Manage server profiles…" (UTF-16LE, ellipsis)
+- Rust strings PRESENT in librustdesk.dll: "server-profile-has-active-sessions", "applied server profile", "profile not found", "empty profile name", "server-profile-active", "server-profiles"
+- Note: contiguous literals "server-profile-list/-exec/-result" absent in release DLL (LTO string packing; fragments "profile-list/exec/result" present in the packed region); all present contiguously in target/debug/librustdesk.dll built from same source. Non-issue.
+
+INSTALL BEHAVIOR (upgrade readiness)
+- main.rs:287-330: exe name ends with install.exe + no args => click_setup; setup() extracts payload to %LOCALAPPDATA%\<AppName>-setup (wipes stale extraction, main.rs:157-200), then executes app with --install
+- flutter/lib/main.dart:117: --install => desktop install page (install_page.dart)
+- src/platform/windows.rs:1635 install_me: reuses existing EXE install path when present; else default %ProgramFiles% path (windows.rs:1423); ABORTS with "Cannot install the EXE package over an existing MSI installation" if MSI install detected (windows.rs:1636-1641)
+- Config: LocalConfig::path resolves under per-user AppData config dir (libs/hbb_common/src/config.rs:806+), independent of install dir => settings survive upgrade
+
+OLD ARTIFACTS UNTOUCHED
+- betterdesk-1.5.0-install.exe        24,403,456 B  2026-09-13 21:44
+- betterdesk-1.5.0-install.previous.exe 24,561,152 B 2026-09-13 00:44
+- libs/portable/betterdesk-1.5.0-install.exe 24,429,568 B 2026-09-22 09:10
+- No betterdesk-1.5.1-install.exe.previous* exists

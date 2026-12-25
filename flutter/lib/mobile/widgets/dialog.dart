@@ -270,7 +270,8 @@ void showServerSettings(OverlayDialogManager dialogManager,
 void showServerSettingsWithValue(
     ServerConfig serverConfig,
     OverlayDialogManager dialogManager,
-    void Function(VoidCallback)? upSetState) async {
+    void Function(VoidCallback)? upSetState,
+    {TextEditingController? profileNameCtrl}) async {
   var isInProgress = false;
   final idCtrl = TextEditingController(text: serverConfig.idServer);
   final relayCtrl = TextEditingController(text: serverConfig.relayServer);
@@ -355,6 +356,13 @@ void showServerSettingsWithValue(
           child: Obx(() => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // Set by the server-profile editor: the hand-configured server
+                  // is kept as a named profile, so its name lives here too.
+                  if (profileNameCtrl != null) ...[
+                    buildField(
+                        translate('Profile name'), profileNameCtrl, ''),
+                    SizedBox(height: 8),
+                  ],
                   buildField(translate('ID Server'), idCtrl, idServerMsg.value,
                       autofocus: true),
                   SizedBox(height: 8),

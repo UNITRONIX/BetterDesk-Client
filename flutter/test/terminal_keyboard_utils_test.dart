@@ -3,6 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('mobile terminal keyboard layout', () {
+    test('puts the clipboard and zoom tools above the reviewed rows', () {
+      expect(
+        terminalKeyboardToolRowKeys,
+        ['Copy', 'Paste', 'A-', 'A+', 'Reset'],
+      );
+    });
+
     test('keeps the latest key order from the reviewed PR layout', () {
       expect(
         terminalKeyboardRow1Keys,
@@ -35,6 +42,15 @@ void main() {
       expect(terminalKeyboardKeyWidth, 48);
       expect(terminalKeyboardKeySpacing, 2);
       expect(rowWidths, everyElement(348));
+    });
+
+    test('keeps the tool row inside the reviewed row width', () {
+      expect(
+        terminalKeyboardRowWidth(terminalKeyboardToolRowKeys.length),
+        lessThanOrEqualTo(terminalKeyboardRowWidth(
+          terminalKeyboardRow1Keys.length,
+        )),
+      );
     });
   });
 }

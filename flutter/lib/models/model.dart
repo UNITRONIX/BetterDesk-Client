@@ -800,8 +800,12 @@ class FfiModel with ChangeNotifier {
       _rect = newRect;
       // Await updateViewStyle to ensure view geometry is fully updated before
       // updating pointer lock center. This prevents stale center calculations.
+      // Always remap the *local* pointer onto the new canvas (BetterDesk #583):
+      // monitor-cycle intentionally keeps updateCursorPos=false so we do not
+      // teleport the peer cursor to display origin, but skipping refreshMousePos
+      // left clicks mapped against the previous rect and felt like jumps.
       await parent.target?.canvasModel
-          .updateViewStyle(refreshMousePos: updateCursorPos);
+          .updateViewStyle(refreshMousePos: true);
       _updateSessionWidthHeight(sessionId);
 
       // Keep pointer lock center in sync when using relative mouse mode.

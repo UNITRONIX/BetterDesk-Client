@@ -1,0 +1,28 @@
+# src/lang audit (2026-12-24) — 51 modified files, template.rs included, en.rs untouched
+
+## numstat per file (must be 3 added / 0 removed)
+     51 3/0
+
+## added lines: distinct key strings across all 51 files
+     51 "Decrease font size"
+     51 "Increase font size"
+     51 "Reset font size"
+
+## added lines NOT one of the 3 expected keys (expect 0)
+0
+
+## git diff --check (whitespace/CRLF) exit:
+0
+
+## en.rs / template.rs status in commit
+(blank above = en.rs untouched)
+src/lang/template.rs
+
+## position check (python): all 51 files have the 3 keys as the LAST 3 entries of the map literal
+  result: none out of position — all appended at end of the list
+## translation coverage
+  files with 3/3 translated: 44
+  files with 0/3 (left empty, allowed): ge, gu, ml, sc, ta, template, ur
+  template.rs values are "" (required); en.rs untouched (keys are plain English source text)
+## BOM/CRLF: 51/51 files CRLF, added lines CRLF; 48/51 BOM, BOM state identical to HEAD for every file
+## rustfmt --edition 2021 parse of all 51 changed files: 0 failures
