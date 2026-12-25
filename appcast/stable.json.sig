@@ -1,1 +1,1 @@
-{"algorithm":"ed25519","key_id":"2026-ed25519-betterdesk-client","schema_version":1,"signature":"UfzyoljHsOmyiqQMyPgaGIPRHeKnddwDxWK9UF1SHVJGs/YbhUI5ob5LcfqznmvpHXKNGX2JzD2JEqJr716zAA=="}
+{"algorithm":"ed25519","key_id":"2026-ed25519-betterdesk-client","schema_version":1,"signature":"2kdg3PZucJ1RZXdLWm/foeqQ/waMh0UiUCEdSUfZHYMMLPiWQKowojSoW6IcypRkKO0ekEdEjA/m2Xm+iYk8AQ=="}
