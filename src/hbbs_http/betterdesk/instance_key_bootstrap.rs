@@ -57,10 +57,7 @@ pub fn apply_bootstrap(exe_dir: &Path) -> ResultType<bool> {
                 found = Some((candidate, bytes));
                 break;
             }
-            Err(err) => log::warn!(
-                "Quick Support: cannot read {}: {err}",
-                candidate.display()
-            ),
+            Err(err) => log::warn!("Quick Support: cannot read {}: {err}", candidate.display()),
         }
     }
     let Some((path, bytes)) = found else {
@@ -68,10 +65,7 @@ pub fn apply_bootstrap(exe_dir: &Path) -> ResultType<bool> {
     };
 
     let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|err| {
-        hbb_common::anyhow::anyhow!(
-            "Quick Support: {} is not valid JSON: {err}",
-            path.display()
-        )
+        hbb_common::anyhow::anyhow!("Quick Support: {} is not valid JSON: {err}", path.display())
     })?;
 
     let host = parsed
@@ -91,7 +85,10 @@ pub fn apply_bootstrap(exe_dir: &Path) -> ResultType<bool> {
         .and_then(|value| value.as_str())
         .unwrap_or("");
 
-    if host.is_empty() || public_key.is_empty() || attestation.is_empty() || rendezvous_key.is_empty()
+    if host.is_empty()
+        || public_key.is_empty()
+        || attestation.is_empty()
+        || rendezvous_key.is_empty()
     {
         return Err(hbb_common::anyhow::anyhow!(
             "Quick Support: {} is missing required fields",
@@ -99,12 +96,8 @@ pub fn apply_bootstrap(exe_dir: &Path) -> ResultType<bool> {
         ));
     }
 
-    let verified = instance_keys::verify_attestation_with(
-        public_key,
-        attestation,
-        host,
-        rendezvous_key,
-    )?;
+    let verified =
+        instance_keys::verify_attestation_with(public_key, attestation, host, rendezvous_key)?;
     instance_keys::pin_verified_key(public_key, &verified)?;
     log::info!(
         "Quick Support: pinned instance key for {host} from {}",
@@ -134,9 +127,13 @@ mod tests {
 
     #[test]
     fn incomplete_file_is_refused() {
-        let dir = std::env::temp_dir().join(format!("bd-qs-bootstrap-partial-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bd-qs-bootstrap-partial-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        write_bootstrap(&dir, serde_json::json!({ "instance_host": "desk.example.com" }));
+        write_bootstrap(
+            &dir,
+            serde_json::json!({ "instance_host": "desk.example.com" }),
+        );
 
         let err = apply_bootstrap(&dir).unwrap_err();
         assert!(err.to_string().contains("missing required fields"));
@@ -157,12 +154,15 @@ mod tests {
         let message = instance_keys::test_attestation_message("other.example.com", &instance_b64);
         let signature = sign::sign_detached(&message, &rendezvous_sk);
 
-        write_bootstrap(&dir, serde_json::json!({
-            "instance_host": "desk.example.com",
-            "profile_public_key": instance_b64,
-            "profile_attestation": crate::encode64(signature.to_bytes()),
-            "rendezvous_public_key": rendezvous_b64,
-        }));
+        write_bootstrap(
+            &dir,
+            serde_json::json!({
+                "instance_host": "desk.example.com",
+                "profile_public_key": instance_b64,
+                "profile_attestation": crate::encode64(signature.to_bytes()),
+                "rendezvous_public_key": rendezvous_b64,
+            }),
+        );
 
         let err = apply_bootstrap(&dir).unwrap_err();
         assert!(err.to_string().contains("does not match"));

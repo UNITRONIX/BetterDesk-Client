@@ -100,8 +100,8 @@ use winreg::{enums::*, RegKey};
 mod acl;
 mod installer_handoff;
 mod installer_shell;
-mod verified_update;
 mod msi_registry;
+mod verified_update;
 pub(crate) use acl::current_process_user_sid_string;
 pub use acl::{
     set_path_permission, set_path_permission_for_portable_service_shmem_dir,
@@ -549,10 +549,9 @@ fn service_main(arguments: Vec<OsString>) {
 }
 
 pub fn start_os_service() {
-    if let Err(e) = windows_service::service_dispatcher::start(
-        crate::get_install_app_name(),
-        ffi_service_main,
-    ) {
+    if let Err(e) =
+        windows_service::service_dispatcher::start(crate::get_install_app_name(), ffi_service_main)
+    {
         log::error!("start_service failed: {}", e);
     }
 }
@@ -1369,10 +1368,7 @@ pub fn get_install_options() -> String {
 /// both keeps an upgrade from silently losing the operator's shortcut / printer choices,
 /// and the first value found wins.
 fn install_option_subkeys() -> Vec<String> {
-    let mut subkeys = vec![format!(
-        ".{}",
-        crate::get_install_app_name().to_lowercase()
-    )];
+    let mut subkeys = vec![format!(".{}", crate::get_install_app_name().to_lowercase())];
     let display_subkey = format!(".{}", crate::get_app_name().to_lowercase());
     if !subkeys.contains(&display_subkey) {
         subkeys.push(display_subkey);
@@ -2246,8 +2242,9 @@ pub fn update_install_option(k: &str, v: &str) -> ResultType<()> {
         return Ok(());
     }
     let ext = crate::get_install_app_name().to_lowercase();
-    let cmds =
-        format!("chcp 65001 && reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {k} /t REG_SZ /d \"{v}\"");
+    let cmds = format!(
+        "chcp 65001 && reg add \"HKEY_CLASSES_ROOT\\.{ext}\" /f /v {k} /t REG_SZ /d \"{v}\""
+    );
     run_cmds(cmds, false, "update_install_option")?;
     Ok(())
 }
@@ -3369,10 +3366,7 @@ impl Drop for WakeLock {
 //
 // Returns `false` if another tray process is already running in this session.
 pub fn try_lock_tray_single_instance() -> bool {
-    use winapi::um::{
-        errhandlingapi::SetLastError,
-        synchapi::CreateMutexW,
-    };
+    use winapi::um::{errhandlingapi::SetLastError, synchapi::CreateMutexW};
     // `Local\` is the per session namespace, so the name is scoped to this
     // session already and cannot be squatted by another user.
     let name = wide_string(&format!("Local\\{}_tray", crate::get_install_app_name()));
@@ -4982,10 +4976,10 @@ mod tests {
             crate::install_app_name_from_display("BetterDesk - My Office"),
             "BetterDesk---My-Office"
         );
-        assert!(validate_install_app_name(&crate::install_app_name_from_display(
-            "BetterDesk Client"
-        ))
-        .is_ok());
+        assert!(
+            validate_install_app_name(&crate::install_app_name_from_display("BetterDesk Client"))
+                .is_ok()
+        );
         for app_name in ["", "RustDesk ", "RustDesk&whoami", "RustDesk应用"] {
             assert!(
                 validate_install_app_name(app_name).is_err(),

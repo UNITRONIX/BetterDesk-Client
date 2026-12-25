@@ -843,4 +843,3 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Reset font size", ""),
     ].iter().cloned().collect();
 }
-

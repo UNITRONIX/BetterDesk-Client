@@ -11,8 +11,9 @@ use std::{
 };
 
 use hbb_common::{
+    bail,
     base64::Engine as _,
-    bail, config,
+    config,
     config::{keys, Config, LocalConfig},
     log, ResultType,
 };
@@ -358,7 +359,12 @@ pub async fn fetch_telemetry_server_key() -> ResultType<(String, String)> {
         bail!("telemetry key identity mismatch");
     }
     let mut cache = TELEMETRY_SERVER_KEY.lock().unwrap();
-    *cache = Some((key_id.clone(), public_key.clone(), signature, Instant::now()));
+    *cache = Some((
+        key_id.clone(),
+        public_key.clone(),
+        signature,
+        Instant::now(),
+    ));
     LocalConfig::set_option(
         "betterdesk-telemetry-server-key-id".to_owned(),
         key_id.clone(),
@@ -430,7 +436,9 @@ pub fn enrollment_token() -> String {
     if !local.trim().is_empty() {
         return local.trim().to_owned();
     }
-    Config::get_option(OPTION_ENROLLMENT_TOKEN).trim().to_owned()
+    Config::get_option(OPTION_ENROLLMENT_TOKEN)
+        .trim()
+        .to_owned()
 }
 
 /// Human-readable enrolment state for the UI/diagnostics card.
@@ -508,7 +516,9 @@ fn is_operator_action_state(state: &str) -> bool {
 
 /// Device-bound credential issued at enrollment (empty before that).
 pub fn device_token() -> String {
-    LocalConfig::get_option(OPTION_DEVICE_TOKEN).trim().to_owned()
+    LocalConfig::get_option(OPTION_DEVICE_TOKEN)
+        .trim()
+        .to_owned()
 }
 
 fn store_device_token(token: &str) {
@@ -696,7 +706,10 @@ pub async fn sync_device_enrollment() {
     let client = create_http_client_async_with_url(&url).await;
     let mut request = client.post(&url).json(&body);
     if !credential.is_empty() {
-        request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {credential}"));
+        request = request.header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {credential}"),
+        );
     }
     let resp = match request.send().await {
         Ok(r) => r,
@@ -710,9 +723,7 @@ pub async fn sync_device_enrollment() {
     // Accept every documented answer: 200/202 (approved/pending), 403 (refused),
     // 404/409 (unknown device, identity conflict). Anything else is a transport
     // or proxy problem and is not worth a state change.
-    if !(status_code.is_success()
-        || matches!(status_code.as_u16(), 401 | 403 | 404 | 409))
-    {
+    if !(status_code.is_success() || matches!(status_code.as_u16(), 401 | 403 | 404 | 409)) {
         log::debug!("enrollment register HTTP {status_code}: {text}");
         return;
     }
@@ -864,10 +875,7 @@ fn notify_branding_updated() {
             "name": "client_branding",
             "action": "updated",
         });
-        let _ = crate::flutter::push_global_event(
-            crate::flutter::APP_TYPE_MAIN,
-            event.to_string(),
-        );
+        let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event.to_string());
     }
 }
 
@@ -1281,7 +1289,10 @@ mod tests {
     #[test]
     fn refusal_is_none_for_success_answers() {
         assert_eq!(classify_refusal(200, None, "", false), None);
-        assert_eq!(classify_refusal(202, None, "Waiting for operator approval", false), None);
+        assert_eq!(
+            classify_refusal(202, None, "Waiting for operator approval", false),
+            None
+        );
     }
 
     #[test]
@@ -1291,7 +1302,12 @@ mod tests {
             Some("banned")
         );
         assert_eq!(
-            classify_refusal(403, Some("device_removed"), "This device has been removed", false),
+            classify_refusal(
+                403,
+                Some("device_removed"),
+                "This device has been removed",
+                false
+            ),
             Some("removed")
         );
     }
@@ -1353,8 +1369,16 @@ mod tests {
             assert!(is_operator_action_state(state), "{state} should back off");
         }
         // These can change on their own (operator approves, token arrives).
-        for state in ["pending", "unregistered", "awaiting-token-or-approval", "approved"] {
-            assert!(!is_operator_action_state(state), "{state} should retry soon");
+        for state in [
+            "pending",
+            "unregistered",
+            "awaiting-token-or-approval",
+            "approved",
+        ] {
+            assert!(
+                !is_operator_action_state(state),
+                "{state} should retry soon"
+            );
         }
     }
 

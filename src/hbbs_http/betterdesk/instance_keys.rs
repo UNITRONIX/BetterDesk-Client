@@ -43,7 +43,8 @@ fn state() -> &'static Mutex<PinState> {
 const PROFILE_CONTEXT: &str = "betterdesk-qs-profile-key-v1";
 
 fn attestation_message(instance_host: &str, public_key_b64: &str) -> Vec<u8> {
-    let mut msg = Vec::with_capacity(PROFILE_CONTEXT.len() + instance_host.len() + public_key_b64.len() + 2);
+    let mut msg =
+        Vec::with_capacity(PROFILE_CONTEXT.len() + instance_host.len() + public_key_b64.len() + 2);
     msg.extend_from_slice(PROFILE_CONTEXT.as_bytes());
     msg.push(0);
     msg.extend_from_slice(instance_host.as_bytes());
@@ -76,7 +77,8 @@ fn fingerprint(bytes: &[u8]) -> String {
 /// True when a profile key is pinned and was verified against the rendezvous key.
 pub fn is_pinned() -> bool {
     pinned_profile_key().is_some()
-}/// Store a key that has already been verified.
+}
+/// Store a key that has already been verified.
 ///
 /// Refuses to replace a different pinned key: rotation requires a fresh package,
 /// because every agent still trusting the old key would otherwise accept a
@@ -116,9 +118,16 @@ pub fn verify_attestation(
 ) -> ResultType<sign::PublicKey> {
     let configured = hbb_common::config::Config::get_option(keys::OPTION_KEY);
     if configured.trim().is_empty() {
-        hbb_common::bail!("Quick Support: no rendezvous key configured; cannot verify instance key");
+        hbb_common::bail!(
+            "Quick Support: no rendezvous key configured; cannot verify instance key"
+        );
     }
-    verify_attestation_with(public_key_b64, signature_b64, instance_host, configured.trim())
+    verify_attestation_with(
+        public_key_b64,
+        signature_b64,
+        instance_host,
+        configured.trim(),
+    )
 }
 
 /// Verify an attestation against an explicitly supplied rendezvous public key.
@@ -133,13 +142,15 @@ pub fn verify_attestation_with(
 ) -> ResultType<sign::PublicKey> {
     let rendezvous_bytes = crate::decode64(rendezvous_key_b64.trim())
         .map_err(|_| hbb_common::anyhow::anyhow!("Quick Support: rendezvous key is not base64"))?;
-    let rendezvous_pk = sign::PublicKey::from_slice(&rendezvous_bytes)
-        .ok_or_else(|| hbb_common::anyhow::anyhow!("Quick Support: rendezvous key has wrong length"))?;
+    let rendezvous_pk = sign::PublicKey::from_slice(&rendezvous_bytes).ok_or_else(|| {
+        hbb_common::anyhow::anyhow!("Quick Support: rendezvous key has wrong length")
+    })?;
 
     let key_bytes = crate::decode64(public_key_b64.trim())
         .map_err(|_| hbb_common::anyhow::anyhow!("Quick Support: instance key is not base64"))?;
-    let public_key = sign::PublicKey::from_slice(&key_bytes)
-        .ok_or_else(|| hbb_common::anyhow::anyhow!("Quick Support: instance key has wrong length"))?;
+    let public_key = sign::PublicKey::from_slice(&key_bytes).ok_or_else(|| {
+        hbb_common::anyhow::anyhow!("Quick Support: instance key has wrong length")
+    })?;
 
     let sig_bytes = crate::decode64(signature_b64.trim())
         .map_err(|_| hbb_common::anyhow::anyhow!("Quick Support: attestation is not base64"))?;
@@ -292,10 +303,8 @@ mod tests {
         let (instance_pk, _instance_sk) = sign::gen_keypair();
         let key_b64 = crate::encode64(instance_pk.0);
         let signed_host = "desk.example.com";
-        let signature = sign::sign_detached(
-            &attestation_message(signed_host, &key_b64),
-            &rendezvous_sk,
-        );
+        let signature =
+            sign::sign_detached(&attestation_message(signed_host, &key_b64), &rendezvous_sk);
 
         // Same key, different host: must not verify.
         let message = attestation_message("evil.example.com", &key_b64);
@@ -316,7 +325,11 @@ mod tests {
         // client holding the real rendezvous key rejects it.
         let attacker_sig = sign::sign_detached(&message, &attacker_sk);
         assert!(sign::verify_detached(&attacker_sig, &message, &attacker_pk));
-        assert!(!sign::verify_detached(&attacker_sig, &message, &real_rendezvous_pk));
+        assert!(!sign::verify_detached(
+            &attacker_sig,
+            &message,
+            &real_rendezvous_pk
+        ));
     }
 
     /// Interop vector produced by the server's own code
