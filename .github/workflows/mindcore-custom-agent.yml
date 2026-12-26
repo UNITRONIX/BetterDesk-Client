@@ -1,0 +1,82 @@
+# MindCore-Desk per-subscriber custom agent build (dispatched by the panel build engine).
+# Developed by Ouwatobi (IAM).
+# Inputs are validated here before anything is compiled; they are only ever passed as
+# environment variables (never interpolated into shell), and baked into the binary through
+# src/mindcore_server.rs (option_env!). MINDCORE_AGENT_BUILD=1 stays on (locked server).
+name: MindCore-Desk custom agent build
+run-name: "mindcore-custom ${{ inputs.build_label }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_label:
+        description: "Build label (engine job id, [a-z0-9-])"
+        required: true
+      server_host:
+        description: "ID / relay server host (hostname or IPv4)"
+        required: true
+      server_key:
+        description: "Server Ed25519 public key (base64, 44 chars)"
+        required: true
+      api_url:
+        description: "API URL (http(s)://host[:port])"
+        required: false
+        default: ""
+      fallback_host:
+        description: "Fallback host (empty = same as server_host)"
+        required: false
+        default: ""
+      include_linux:
+        description: "Also build Linux .deb packages"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mindcore-custom-${{ inputs.build_label }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate build inputs
+    runs-on: ubuntu-22.04
+    outputs:
+      fallback: ${{ steps.v.outputs.fallback }}
+    steps:
+      - name: Validate
+        id: v
+        env:
+          IN_LABEL: ${{ inputs.build_label }}
+          IN_HOST: ${{ inputs.server_host }}
+          IN_KEY: ${{ inputs.server_key }}
+          IN_API: ${{ inputs.api_url }}
+          IN_FALLBACK: ${{ inputs.fallback_host }}
+        run: |
+          set -euo pipefail
+          host_re='^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
+          [[ "$IN_LABEL" =~ ^[a-z0-9][a-z0-9-]{2,47}$ ]] || { echo "::error::invalid build_label"; exit 1; }
+          [[ ${#IN_HOST} -le 253 && "$IN_HOST" =~ $host_re ]] || { echo "::error::invalid server_host"; exit 1; }
+          [[ "$IN_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "::error::invalid server_key"; exit 1; }
+          if [ -n "$IN_API" ]; then
+            [[ "$IN_API" =~ ^https?://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?/?$ ]] || { echo "::error::invalid api_url"; exit 1; }
+          fi
+          FB="${IN_FALLBACK:-$IN_HOST}"
+          [[ ${#FB} -le 253 && "$FB" =~ $host_re ]] || { echo "::error::invalid fallback_host"; exit 1; }
+          echo "fallback=$FB" >> "$GITHUB_OUTPUT"
+          echo "label=$IN_LABEL host=$IN_HOST fallback=$FB api=${IN_API:-http://$IN_HOST:21121}"
+
+  build:
+    needs: validate
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      upload-artifact: true
+      upload-tag: custom-${{ inputs.build_label }}
+      bake-host: ${{ inputs.server_host }}
+      bake-key: ${{ inputs.server_key }}
+      bake-api-url: ${{ inputs.api_url }}
+      bake-fallback-host: ${{ needs.validate.outputs.fallback }}
+      skip-macos: true
+      skip-linux: ${{ !inputs.include_linux }}
+    secrets: inherit
