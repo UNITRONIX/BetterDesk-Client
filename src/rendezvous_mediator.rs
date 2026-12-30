@@ -140,8 +140,7 @@ impl Drop for PunchSlot {
 const PUNCH_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 fn throttled_punch_warn(message: &'static str, max: usize) {
-    static LAST: std::sync::Mutex<Option<(Instant, &'static str)>> =
-        std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<(Instant, &'static str)>> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let due = match *last {
         Some((t, m)) if m == message => t.elapsed() >= PUNCH_LOG_INTERVAL,

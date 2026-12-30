@@ -9,6 +9,13 @@
 
 [advisories]
 ignore = [
+    # ---- New zbus/zvariant 3.x advisories (2026-12-30) ----
+    # keepawake, tao, system_shutdown and scrap still pull zbus 3.x; the fixes
+    # require zbus 5.19.2+/6.10+ and zvariant 5.15.2+ (semver-major).
+    # See docs/SECURITY-BACKLOG.md.
+    "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
     # ---- New advisories blocked by the pinned toolchain (2026-12-11) ----
     # url 2.5.9 pulls icu 2.4, whose crates require rustc 1.88; CI pins 1.85.
     # Keep 2.5.2 until the toolchain moves. See docs/SECURITY-BACKLOG.md.

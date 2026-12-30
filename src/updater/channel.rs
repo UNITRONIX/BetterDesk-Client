@@ -9,7 +9,8 @@ use serde_derive::Deserialize;
 use std::time::{Duration, Instant};
 
 use crate::update_metadata::{
-    UpdateArtifactQuery, UpdateMetadataRequirements, VerifiedUpdateArtifact, PUBLIC_UPDATE_PACKAGE_ID,
+    UpdateArtifactQuery, UpdateMetadataRequirements, VerifiedUpdateArtifact,
+    PUBLIC_UPDATE_PACKAGE_ID,
 };
 
 /// LocalConfig key holding the selected channel.
@@ -172,7 +173,8 @@ fn fetch_bytes(url: &str) -> ResultType<Vec<u8>> {
 
 fn artifact_query() -> UpdateArtifactQuery<'static> {
     #[cfg(target_os = "windows")]
-    let update_msi = crate::platform::is_msi_installed().unwrap_or(false) && !crate::is_custom_client();
+    let update_msi =
+        crate::platform::is_msi_installed().unwrap_or(false) && !crate::is_custom_client();
     #[cfg(not(target_os = "windows"))]
     let update_msi = false;
     crate::updater::current_update_artifact_query(update_msi)
@@ -211,7 +213,8 @@ pub fn check(force: bool) -> FeedCheck {
         result.error = Some(err.to_string());
     }
 
-    *LAST_CHECK.lock().unwrap_or_else(|err| err.into_inner()) = Some((Instant::now(), result.clone()));
+    *LAST_CHECK.lock().unwrap_or_else(|err| err.into_inner()) =
+        Some((Instant::now(), result.clone()));
     result
 }
 
@@ -239,8 +242,13 @@ fn check_inner(
             envelope.channel
         );
     }
-    if envelope.package_id != PUBLIC_UPDATE_PACKAGE_ID && envelope.package_id != "betterdesk-desktop" {
-        hbb_common::bail!("update feed package id {} is not allowed", envelope.package_id);
+    if envelope.package_id != PUBLIC_UPDATE_PACKAGE_ID
+        && envelope.package_id != "betterdesk-desktop"
+    {
+        hbb_common::bail!(
+            "update feed package id {} is not allowed",
+            envelope.package_id
+        );
     }
 
     result.available_version = Some(envelope.version.clone());
@@ -295,7 +303,9 @@ mod tests {
     #[test]
     fn feed_urls_are_distinct_and_https() {
         assert!(UpdateChannel::Stable.feed_url().starts_with("https://"));
-        assert!(UpdateChannel::Stable.feed_url().ends_with("/appcast/stable.json"));
+        assert!(UpdateChannel::Stable
+            .feed_url()
+            .ends_with("/appcast/stable.json"));
         assert!(UpdateChannel::Dev.feed_url().ends_with("/appcast/dev.json"));
         assert!(UpdateChannel::Dev.signature_url().ends_with("dev.json.sig"));
     }

@@ -116,6 +116,21 @@ not traced through this client's call sites, so reachability is unconfirmed.
 
 **Needs:** a toolchain bump to 1.88+, then a one-line lockfile update.
 
+### zbus 3.15.2 / zvariant 3.15.2 — 3 advisories (added 2026-12-30)
+
+`RUSTSEC-2026-0724` (unknown header fields cut a program off from D-Bus; fixed
+in `^5.19.1` / `>=6.9.0`), `RUSTSEC-2026-0740` (invalid messages can exhaust
+memory, close a D-Bus connection or panic; fixed in `^5.19.2` / `>=6.10.0`) and
+`RUSTSEC-2026-0741` (`zvariant` untrusted data memory/panic; fixed in `5.15.2`).
+
+There is no patch for the `3.x` line. `zbus 3.15.2` and its `zvariant 3.15.2`
+are still pinned by `keepawake 0.4.3`, `tao 0.25.0`, `system_shutdown 4.0.1` and
+the `scrap` Wayland feature; closing these requires a semver-major upgrade of
+those D-Bus consumers and their call sites. Reachability from the shipped Linux
+client was not traced for this release.
+
+**Needs:** a dedicated Linux D-Bus/`zbus` upgrade PR.
+
 ## What is deliberately not done
 
 - No toolchain bump. It changes the build ABI on Windows, Linux, macOS, ARM64
