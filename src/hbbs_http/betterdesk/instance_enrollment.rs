@@ -7,7 +7,7 @@
 //! module.
 
 use hbb_common::{
-    config::{Config, LocalConfig, keys},
+    config::{keys, Config, LocalConfig},
     log, ResultType,
 };
 use serde_json::Value;
@@ -85,12 +85,10 @@ pub async fn sync(base: &str, device_id: &str, mut body: Value) -> ResultType<()
     use hbb_common::sodiumoxide::crypto::sign;
 
     let kp = Config::get_key_pair();
-    let sk = sign::SecretKey::from_slice(&kp.0).ok_or_else(|| {
-        hbb_common::anyhow::anyhow!("instance enrollment: no device signing key")
-    })?;
-    let pk = sign::PublicKey::from_slice(&kp.1).ok_or_else(|| {
-        hbb_common::anyhow::anyhow!("instance enrollment: no device public key")
-    })?;
+    let sk = sign::SecretKey::from_slice(&kp.0)
+        .ok_or_else(|| hbb_common::anyhow::anyhow!("instance enrollment: no device signing key"))?;
+    let pk = sign::PublicKey::from_slice(&kp.1)
+        .ok_or_else(|| hbb_common::anyhow::anyhow!("instance enrollment: no device public key"))?;
 
     let timestamp = (hbb_common::get_time() / 1000).to_string();
     let signature = sign::sign_detached(&signed_msg(device_id, base, &timestamp), &sk);
@@ -168,7 +166,10 @@ pub async fn sync(base: &str, device_id: &str, mut body: Value) -> ResultType<()
             "BetterDesk instance enrollment refused ({status_code}): {} {message}",
             reason.unwrap_or("rejected")
         );
-        LocalConfig::set_option(super::OPTION_ENROLLMENT_STATUS.to_owned(), mapped.to_owned());
+        LocalConfig::set_option(
+            super::OPTION_ENROLLMENT_STATUS.to_owned(),
+            mapped.to_owned(),
+        );
         LocalConfig::set_option(
             super::OPTION_ENROLLMENT_LAST_ATTEMPT.to_owned(),
             format!("{}", hbb_common::get_time()),
@@ -206,9 +207,7 @@ pub async fn sync(base: &str, device_id: &str, mut body: Value) -> ResultType<()
             .filter(|s| !s.is_empty())
         {
             if !verify_server_token_signature(device_id, issued, sig) {
-                hbb_common::bail!(
-                    "instance enrollment: server device_token signature mismatch"
-                );
+                hbb_common::bail!("instance enrollment: server device_token signature mismatch");
             }
         }
         super::store_device_token(issued);

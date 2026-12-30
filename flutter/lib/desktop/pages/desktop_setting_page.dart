@@ -3168,43 +3168,43 @@ class _Updates extends StatefulWidget {
 class _UpdatesState extends State<_Updates> {
   Map<String, dynamic>? _check;
   bool _busy = false;
+  String _version = '';
 
   @override
   void initState() {
     super.initState();
+    _loadVersion();
     _runCheck(force: false);
   }
 
+  Future<void> _loadVersion() async {
+    try {
+      final version = await bind.mainGetVersion();
+      if (mounted) setState(() => _version = version);
+    } catch (e) {
+      debugPrint('load version failed: $e');
+    }
+  }
+
   String _currentChannel() {
-    // Default mirrors the build: a dev build follows the dev channel until the operator
-    // changes it. Read from the same key the Rust side uses.
+    // The check reports the channel Rust actually selected (a debug build defaults to
+    // dev); only fall back to the stored key before the first result lands.
+    final reported = _check?['channel'];
+    if (reported == 'dev' || reported == 'stable') return reported as String;
     final stored = bind.mainGetLocalOption(key: 'update-channel');
     if (stored == 'dev' || stored == 'stable') return stored;
-    return isWindows || isMacOS ? 'stable' : 'stable';
+    return 'stable';
   }
 
   Future<void> _runCheck({required bool force}) async {
     if (!mounted) return;
     setState(() => _busy = true);
     try {
-      if (force) {
-        await bind.mainSetCommon(key: 'update-check-force', value: '');
-        // The Rust side pushes `update-check`; poll briefly for the cached result.
-        for (var i = 0; i < 30; i++) {
-          await Future.delayed(const Duration(milliseconds: 500));
-          final raw = await bind.mainGetCommon(key: 'update-check');
-          final decoded = jsonDecode(raw);
-          if (mounted && decoded is Map<String, dynamic>) {
-            setState(() => _check = decoded);
-            if (decoded['has_update'] == true || decoded['error'] != null) break;
-          }
-        }
-      } else {
-        final raw = await bind.mainGetCommon(key: 'update-check');
-        final decoded = jsonDecode(raw);
-        if (mounted && decoded is Map<String, dynamic>) {
-          setState(() => _check = decoded);
-        }
+      final key = force ? 'update-check-force-sync' : 'update-check';
+      final raw = await bind.mainGetCommon(key: key);
+      final decoded = jsonDecode(raw);
+      if (mounted && decoded is Map<String, dynamic>) {
+        setState(() => _check = decoded);
       }
     } catch (e) {
       debugPrint('update check failed: $e');
@@ -3221,16 +3221,26 @@ class _UpdatesState extends State<_Updates> {
 
   Future<void> _install() async {
     final releaseId = _check?['release_id'] as String?;
-    if (releaseId == null || releaseId.isEmpty) return;
-    final releasePageUrl =
-        'https://github.com/UNITRONIX/BetterDesk-Client/releases/tag/$releaseId';
+    final releasePageUrl = releaseId == null || releaseId.isEmpty
+        ? ''
+        : 'https://github.com/UNITRONIX/BetterDesk-Client/releases/tag/$releaseId';
+    if (!isWindows && !isMacOS) {
+      // Unattended installers are only wired for Windows/macOS; send the operator to
+      // the release page instead of failing with "unsupported".
+      if (releasePageUrl.isNotEmpty) {
+        await launchUrlString(releasePageUrl,
+            mode: LaunchMode.externalApplication);
+      }
+      return;
+    }
+    if (releasePageUrl.isEmpty) return;
     await handleUpdate(releasePageUrl);
   }
 
   @override
   Widget build(BuildContext context) {
     final channel = _currentChannel();
-    final version = bind.mainGetVersion();
+    final version = _version;
     final available = _check?['available_version'] as String?;
     final hasUpdate = _check?['has_update'] == true;
     final error = _check?['error'] as String?;

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -137,11 +138,30 @@ def main() -> int:
         metadata_out=str(metadata_out),
         signature_out=str(signature_out),
         app_name=APP_NAME,
+        channel=args.channel,
     )
     generator.command_sign(sign_args)
 
-    # The channel is not part of the signed payload, so annotate next to it. Client UI
-    # reads it from the file name; this sidecar exists for operators and the panel.
+    feed = json.loads(metadata_out.read_text(encoding="utf-8"))
+    required = (
+        "schema_version",
+        "app",
+        "package_id",
+        "version",
+        "release_id",
+        "published_at",
+        "signature_key_id",
+        "channel",
+        "artifacts",
+    )
+    missing = [field for field in required if field not in feed]
+    if missing:
+        fail(f"generated feed is missing required fields: {', '.join(missing)}")
+    if feed["channel"] != args.channel:
+        fail(f"generated feed channel {feed['channel']!r} != {args.channel!r}")
+
+    # The channel is now part of the signed payload the client parses; the sidecar
+    # remains for operators and the panel.
     (args.out_dir / f"{args.channel}.channel").write_text(args.channel + "\n", encoding="utf-8")
 
     print(f"wrote {metadata_out}")

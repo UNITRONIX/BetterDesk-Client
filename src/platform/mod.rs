@@ -253,7 +253,15 @@ mod tests {
         ] {
             assert!(validate_install_app_name(app_name).is_ok(), "{app_name}");
         }
-        for app_name in ["", "Rust.Desk", "Rust Desk", " RustDesk", "RustDesk ", "RüstDesk", "RustDesk;touch"] {
+        for app_name in [
+            "",
+            "Rust.Desk",
+            "Rust Desk",
+            " RustDesk",
+            "RustDesk ",
+            "RüstDesk",
+            "RustDesk;touch",
+        ] {
             assert!(validate_install_app_name(app_name).is_err(), "{app_name}");
         }
 

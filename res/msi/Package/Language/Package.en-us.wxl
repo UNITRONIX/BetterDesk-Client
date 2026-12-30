@@ -44,6 +44,10 @@ This file contains the declaration of all the localizable strings.
 	<!-- User Interfaces -->
 	<String Id="AnotherAppDialogTitle" Value="Cancel installation."/>
 	<String Id="AnotherAppDialogDescription" Value="The application is installed by self-installation method, please uninstall it first."/>
+	<String Id="LegacyMigrationDialogTitle" Value="Replace existing RustDesk or BetterDesk installations?"/>
+	<String Id="LegacyMigrationDialogDescription" Value="The installer detected existing RustDesk or BetterDesk installations or configurations on this computer. Replace all of them with one combined client and import their connection settings as server profiles? Choose No to keep the existing configurations."/>
+	<String Id="LegacyMigrationYes" Value="Yes, replace"/>
+	<String Id="LegacyMigrationNo" Value="No, skip"/>
 
 	<String Id="MyInstallDirDlgDesktopShortcuts" Value="Create desktop icon" />
 	<String Id="MyInstallDirDlgStartMenuShortcuts" Value="Create start menu shortcuts" />

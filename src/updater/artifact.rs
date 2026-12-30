@@ -65,10 +65,61 @@ pub(crate) fn current_update_format(update_msi: bool) -> &'static str {
     {
         "dmg"
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_update_format()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         "unknown"
     }
+}
+
+/// Package format the running Linux install came from, matching the selectors in the
+/// update feed (`deb`, `rpm`, `appimage`).
+#[cfg(target_os = "linux")]
+fn linux_update_format() -> &'static str {
+    static FORMAT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    *FORMAT.get_or_init(|| {
+        if std::env::var_os("APPIMAGE").map_or(false, |value| !value.is_empty()) {
+            return "appimage";
+        }
+        linux_update_format_from(
+            |path| Path::new(path).exists(),
+            || std::fs::read_to_string("/etc/os-release").unwrap_or_default(),
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_update_format_from(
+    exists: impl Fn(&str) -> bool,
+    os_release: impl Fn() -> String,
+) -> &'static str {
+    if exists("/etc/debian_version") {
+        return "deb";
+    }
+    if exists("/etc/redhat-release")
+        || exists("/etc/fedora-release")
+        || exists("/etc/suse-release")
+        || exists("/etc/system-release")
+    {
+        return "rpm";
+    }
+    let os_release = os_release().to_ascii_lowercase();
+    if ["rhel", "fedora", "suse", "centos", "rocky", "alma"]
+        .iter()
+        .any(|needle| os_release.contains(needle))
+    {
+        return "rpm";
+    }
+    if exists("/usr/bin/dpkg") {
+        return "deb";
+    }
+    if exists("/usr/bin/rpm") {
+        return "rpm";
+    }
+    "deb"
 }
 
 pub fn current_update_artifact_query(update_msi: bool) -> UpdateArtifactQuery<'static> {
@@ -322,5 +373,23 @@ mod tests {
 
         let mut oversized: &[u8] = b"too-large";
         assert!(read_limited_response_bytes(&mut oversized, 4, "sidecar").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_update_format_matches_distro_package() {
+        assert_eq!(
+            linux_update_format_from(|path| path == "/etc/fedora-release", String::new),
+            "rpm"
+        );
+        assert_eq!(
+            linux_update_format_from(|path| path == "/etc/debian_version", String::new),
+            "deb"
+        );
+        assert_eq!(
+            linux_update_format_from(|_| false, || "ID=fedora\nID_LIKE=\"rhel\"\n".to_owned()),
+            "rpm"
+        );
+        assert_eq!(linux_update_format_from(|_| false, String::new), "deb");
     }
 }

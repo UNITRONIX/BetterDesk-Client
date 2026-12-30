@@ -29,6 +29,10 @@ require("res/rustdesk.service", service, 'ExecStop=/usr/bin/pkill -f "betterdesk
 postinst = read("res/DEBIAN/postinst")
 require("res/DEBIAN/postinst", postinst, "ln -f -s /usr/share/rustdesk/betterdesk /usr/bin/betterdesk")
 require("res/DEBIAN/postinst", postinst, "ln -f -s /usr/share/rustdesk/betterdesk /usr/bin/rustdesk")
+require("res/DEBIAN/postinst", postinst, "linux_migrate_legacy.sh")
+linux_migrate = read("res/linux_migrate_legacy.sh")
+for needle in ("--migrate-legacy", "--list", ".legacy_migration_skipped"):
+    require("res/linux_migrate_legacy.sh", linux_migrate, needle)
 
 desktop = read("res/betterdesk.desktop")
 require("res/betterdesk.desktop", desktop, "Exec=betterdesk %u")
@@ -42,6 +46,7 @@ build = read("build.py")
 for needle in (
     "cp ../res/betterdesk.desktop tmpdeb/usr/share/applications/betterdesk.desktop",
     "cp ../res/betterdesk-link.desktop tmpdeb/usr/share/applications/betterdesk-link.desktop",
+    "install -m 755 ../res/linux_migrate_legacy.sh tmpdeb/usr/share/rustdesk/files/linux_migrate_legacy.sh",
     "dpkg-deb -b tmpdeb betterdesk.deb;",
 ):
     require("build.py", build, needle)
@@ -50,6 +55,11 @@ for relative in ("res/rpm-flutter.spec", "res/rpm-flutter-suse.spec"):
     spec = read(relative)
     require(relative, spec, "Name:       betterdesk")
     require(relative, spec, "ln -sf /usr/share/rustdesk/betterdesk /usr/bin/betterdesk")
+    require(relative, spec, "linux_migrate_legacy.sh")
+    require(relative, spec, "bash /usr/share/rustdesk/files/linux_migrate_legacy.sh")
+
+pacman_install = read("res/pacman_install")
+require("res/pacman_install", pacman_install, "bash /usr/share/rustdesk/files/linux_migrate_legacy.sh")
 
 for relative in ("appimage/AppImageBuilder-x86_64.yml", "appimage/AppImageBuilder-aarch64.yml"):
     appimage = read(relative)
@@ -64,6 +74,22 @@ require("flatpak/rustdesk.json", flatpak, "/app/share/metainfo/com.unitronix.bet
 
 pkgbuild = read("res/PKGBUILD")
 require("res/PKGBUILD", pkgbuild, 'install -Dm 755 "${HBB}/target/release/rustdesk" "${pkgdir}/usr/share/rustdesk/betterdesk"')
+require("res/PKGBUILD", pkgbuild, "linux_migrate_legacy.sh")
+
+msi_package = read("res/msi/Package/Package.wxs")
+require("res/msi/Package/Package.wxs", msi_package, "DetectLegacyInstallations")
+require("res/msi/Package/Package.wxs", msi_package, "UI_LegacyMigrationDialog")
+msi_rustdesk = read("res/msi/Package/Components/RustDesk.wxs")
+require("res/msi/Package/Components/RustDesk.wxs", msi_rustdesk, "MigrateLegacySettings")
+msi_actions = read("res/msi/CustomActions/CustomActions.cpp")
+require("res/msi/CustomActions/CustomActions.cpp", msi_actions, "DetectLegacyInstallations")
+require("res/msi/CustomActions/CustomActions.cpp", msi_actions, "MigrateLegacySettings")
+msi_def = read("res/msi/CustomActions/CustomActions.def")
+require("res/msi/CustomActions/CustomActions.def", msi_def, "DetectLegacyInstallations")
+require("res/msi/CustomActions/CustomActions.def", msi_def, "MigrateLegacySettings")
+msi_wxl = read("res/msi/Package/Language/Package.en-us.wxl")
+require("res/msi/Package/Language/Package.en-us.wxl", msi_wxl, "LegacyMigrationDialogTitle")
+require("res/msi/Package/UI/LegacyMigration.wxs", read("res/msi/Package/UI/LegacyMigration.wxs"), "MIGRATE_LEGACY")
 
 preprocess = read("res/msi/preprocess.py")
 require("res/msi/preprocess.py", preprocess, 'default="BetterDesk Client"')

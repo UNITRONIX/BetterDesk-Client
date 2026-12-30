@@ -7,6 +7,7 @@
 #include <winternl.h>
 #include <netfw.h>
 #include <shlwapi.h>
+#include <vector>
 
 #include "./Common.h"
 
@@ -1142,6 +1143,359 @@ UINT __stdcall UninstallPrinter(
     WcaLog(LOGMSG_STANDARD, "Try to uninstall RD printer");
     RemotePrinter::uninstallPrinter(appNameValue);
     WcaLog(LOGMSG_STANDARD, "Uninstall RD printer done");
+
+LExit:
+    if (pwzData) {
+        ReleaseStr(pwzData);
+    }
+
+    er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
+    return WcaFinalize(er);
+}
+
+static bool EndsWithIgnoreCaseW(const std::wstring& value, LPCWSTR suffix)
+{
+    size_t valueLength = value.size();
+    size_t suffixLength = wcslen(suffix);
+    if (valueLength < suffixLength)
+    {
+        return false;
+    }
+    return _wcsicmp(value.c_str() + valueLength - suffixLength, suffix) == 0;
+}
+
+static bool DirectoryHasFilesW(const std::wstring& directory)
+{
+    WIN32_FIND_DATAW data;
+    std::wstring pattern = directory + L"\\*";
+    HANDLE handle = FindFirstFileW(pattern.c_str(), &data);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    bool found = false;
+    do
+    {
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            found = true;
+            break;
+        }
+    } while (FindNextFileW(handle, &data));
+    FindClose(handle);
+    return found;
+}
+
+static bool HasLegacyConfigW(const std::wstring& directory)
+{
+    DWORD attributes = GetFileAttributesW(directory.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        return false;
+    }
+    WIN32_FIND_DATAW data;
+    std::wstring pattern = directory + L"\\*";
+    HANDLE handle = FindFirstFileW(pattern.c_str(), &data);
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    bool found = false;
+    do
+    {
+        std::wstring name(data.cFileName);
+        if (name == L"." || name == L"..")
+        {
+            continue;
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            if (_wcsicmp(name.c_str(), L"peers") == 0 &&
+                DirectoryHasFilesW(directory + L"\\" + name))
+            {
+                found = true;
+                break;
+            }
+            continue;
+        }
+        if (EndsWithIgnoreCaseW(name, L".toml") ||
+            EndsWithIgnoreCaseW(name, L"_ab") ||
+            EndsWithIgnoreCaseW(name, L"_group"))
+        {
+            found = true;
+            break;
+        }
+    } while (FindNextFileW(handle, &data));
+    FindClose(handle);
+    return found;
+}
+
+static bool LegacyInstallDirectoryExistsW()
+{
+    WCHAR buffer[MAX_PATH] = { 0 };
+    DWORD length = GetEnvironmentVariableW(L"ProgramFiles", buffer, MAX_PATH);
+    std::wstring roots[3];
+    if (length > 0 && length < MAX_PATH)
+    {
+        roots[0] = std::wstring(buffer) + L"\\RustDesk";
+        roots[1] = std::wstring(buffer) + L"\\BetterDesk";
+    }
+    length = GetEnvironmentVariableW(L"ProgramFiles(x86)", buffer, MAX_PATH);
+    if (length > 0 && length < MAX_PATH)
+    {
+        roots[2] = std::wstring(buffer) + L"\\RustDesk";
+    }
+    for (const auto& path : roots)
+    {
+        if (path.empty())
+        {
+            continue;
+        }
+        DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            return true;
+        }
+    }
+    length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
+    if (length > 0 && length < MAX_PATH)
+    {
+        const std::wstring programs = std::wstring(buffer) + L"\\Programs\\";
+        for (const LPCWSTR name : { L"RustDesk", L"BetterDesk" })
+        {
+            std::wstring path = programs + name;
+            DWORD attributes = GetFileAttributesW(path.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool UninstallKeyHasLegacyAppW(HKEY root, LPCWSTR subKey, REGSAM view)
+{
+    HKEY key = NULL;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_READ | view, &key) != ERROR_SUCCESS)
+    {
+        return false;
+    }
+    bool found = false;
+    DWORD index = 0;
+    WCHAR name[256];
+    while (!found)
+    {
+        DWORD nameLength = static_cast<DWORD>(sizeof(name) / sizeof(name[0]));
+        LSTATUS status = RegEnumKeyExW(key, index++, name, &nameLength, NULL, NULL, NULL, NULL);
+        if (status != ERROR_SUCCESS)
+        {
+            break;
+        }
+        HKEY sub = NULL;
+        if (RegOpenKeyExW(key, name, 0, KEY_READ | view, &sub) != ERROR_SUCCESS)
+        {
+            continue;
+        }
+        WCHAR displayName[512] = { 0 };
+        DWORD displayLength = sizeof(displayName);
+        DWORD displayType = 0;
+        if (RegQueryValueExW(sub, L"DisplayName", NULL, &displayType,
+                             reinterpret_cast<LPBYTE>(displayName), &displayLength) == ERROR_SUCCESS &&
+            (displayType == REG_SZ || displayType == REG_EXPAND_SZ))
+        {
+            if (StrStrIW(displayName, L"RustDesk") != NULL ||
+                StrStrIW(displayName, L"BetterDesk") != NULL)
+            {
+                found = true;
+            }
+        }
+        RegCloseKey(sub);
+    }
+    RegCloseKey(key);
+    return found;
+}
+
+static bool LegacyUninstallEntryExistsW()
+{
+    const LPCWSTR uninstall = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    return UninstallKeyHasLegacyAppW(HKEY_LOCAL_MACHINE, uninstall, KEY_WOW64_64KEY) ||
+           UninstallKeyHasLegacyAppW(HKEY_LOCAL_MACHINE, uninstall, KEY_WOW64_32KEY) ||
+           UninstallKeyHasLegacyAppW(HKEY_CURRENT_USER, uninstall, KEY_WOW64_64KEY) ||
+           UninstallKeyHasLegacyAppW(HKEY_CURRENT_USER, uninstall, KEY_WOW64_32KEY) ||
+           UninstallKeyHasLegacyAppW(HKEY_LOCAL_MACHINE,
+                                     L"Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                                     KEY_WOW64_64KEY);
+}
+
+UINT __stdcall DetectLegacyInstallations(__in MSIHANDLE hInstall)
+{
+    HRESULT hr = S_OK;
+    DWORD er = ERROR_SUCCESS;
+    bool found = false;
+    WCHAR appData[MAX_PATH] = { 0 };
+    DWORD length = 0;
+
+    hr = WcaInitialize(hInstall, "DetectLegacyInstallations");
+    ExitOnFailure(hr, "Failed to initialize");
+
+    length = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
+    {
+        DWORD propertyLength = MAX_PATH;
+        if (MsiGetPropertyW(hInstall, L"AppDataFolder", appData, &propertyLength) != ERROR_SUCCESS)
+        {
+            propertyLength = 0;
+        }
+        length = propertyLength;
+    }
+    if (length > 0 && length < MAX_PATH)
+    {
+        const std::wstring base(appData);
+        const std::wstring candidates[] = {
+            base + L"\\RustDesk\\config",
+            base + L"\\RustDesk",
+            base + L"\\BetterDesk\\config",
+            base + L"\\betterdeskclient\\config",
+        };
+        for (const auto& candidate : candidates)
+        {
+            if (HasLegacyConfigW(candidate))
+            {
+                WcaLog(LOGMSG_STANDARD, "Detected legacy configuration: %ls", candidate.c_str());
+                found = true;
+            }
+        }
+    }
+
+    if (LegacyInstallDirectoryExistsW())
+    {
+        WcaLog(LOGMSG_STANDARD, "Detected legacy RustDesk/BetterDesk installation directory.");
+        found = true;
+    }
+    if (LegacyUninstallEntryExistsW())
+    {
+        WcaLog(LOGMSG_STANDARD, "Detected legacy RustDesk/BetterDesk uninstall entry.");
+        found = true;
+    }
+
+    MsiSetPropertyW(hInstall, L"BETTERDESK_LEGACY_FOUND", found ? L"1" : L"");
+    WcaLog(LOGMSG_STANDARD, "Legacy installation detected: %ls", found ? L"yes" : L"no");
+
+LExit:
+    er = SUCCEEDED(hr) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
+    return WcaFinalize(er);
+}
+
+UINT __stdcall MigrateLegacySettings(__in MSIHANDLE hInstall)
+{
+    HRESULT hr = S_OK;
+    DWORD er = ERROR_SUCCESS;
+    LPWSTR pwzData = NULL;
+
+    hr = WcaInitialize(hInstall, "MigrateLegacySettings");
+    ExitOnFailure(hr, "Failed to initialize");
+
+    hr = WcaGetProperty(L"CustomActionData", &pwzData);
+    ExitOnFailure(hr, "failed to get CustomActionData");
+
+    {
+        std::wstring data(pwzData ? pwzData : L"");
+        std::vector<std::wstring> parts;
+        size_t start = 0;
+        while (start <= data.size())
+        {
+            size_t separator = data.find(L'|', start);
+            if (separator == std::wstring::npos)
+            {
+                parts.push_back(data.substr(start));
+                break;
+            }
+            parts.push_back(data.substr(start, separator - start));
+            start = separator + 1;
+        }
+        std::wstring exePath = parts.size() > 0 ? parts[0] : L"";
+        std::wstring flag = parts.size() > 1 ? parts[1] : L"";
+        std::wstring appData = parts.size() > 2 ? parts[2] : L"";
+        while (!appData.empty() && (appData.back() == L'\\' || appData.back() == L'/'))
+        {
+            appData.pop_back();
+        }
+        if (exePath.empty() || (flag != L"1" && flag != L"0"))
+        {
+            WcaLog(LOGMSG_STANDARD, "Skipping legacy migration action.");
+            goto LExit;
+        }
+        std::wstring arguments = flag == L"1"
+            ? L" --migrate-legacy --yes"
+            : L" --skip-legacy-migration";
+        std::wstring commandLine = L"\"" + exePath + L"\"" + arguments;
+        std::vector<WCHAR> commandBuffer(commandLine.begin(), commandLine.end());
+        commandBuffer.push_back(L'\0');
+        std::wstring workingDirectory;
+        size_t separator = exePath.find_last_of(L"\\/");
+        if (separator != std::wstring::npos)
+        {
+            workingDirectory = exePath.substr(0, separator);
+        }
+
+        std::wstring previousAppData;
+        bool hadAppData = false;
+        if (!appData.empty())
+        {
+            WCHAR previous[MAX_PATH] = { 0 };
+            DWORD previousLength = GetEnvironmentVariableW(L"APPDATA", previous, MAX_PATH);
+            if (previousLength > 0 && previousLength < MAX_PATH)
+            {
+                previousAppData = previous;
+                hadAppData = true;
+            }
+            SetEnvironmentVariableW(L"APPDATA", appData.c_str());
+        }
+
+        STARTUPINFOW startupInfo;
+        ZeroMemory(&startupInfo, sizeof(startupInfo));
+        startupInfo.cb = sizeof(startupInfo);
+        PROCESS_INFORMATION processInfo;
+        ZeroMemory(&processInfo, sizeof(processInfo));
+
+        WcaLog(LOGMSG_STANDARD, "Running BetterDesk legacy migration (flag=%ls): %ls",
+               flag.c_str(), commandLine.c_str());
+        BOOL started = CreateProcessW(exePath.c_str(), &commandBuffer[0], NULL, NULL,
+                                      FALSE, CREATE_NO_WINDOW, NULL,
+                                      workingDirectory.empty() ? NULL : workingDirectory.c_str(),
+                                      &startupInfo, &processInfo);
+        DWORD startError = GetLastError();
+        if (!hadAppData)
+        {
+            SetEnvironmentVariableW(L"APPDATA", NULL);
+        }
+        else
+        {
+            SetEnvironmentVariableW(L"APPDATA", previousAppData.c_str());
+        }
+        if (!started)
+        {
+            WcaLog(LOGMSG_STANDARD, "Failed to start BetterDesk for legacy migration: %lu", startError);
+        }
+        else
+        {
+            DWORD waitResult = WaitForSingleObject(processInfo.hProcess, 60000);
+            if (waitResult == WAIT_TIMEOUT)
+            {
+                WcaLog(LOGMSG_STANDARD, "BetterDesk legacy migration timed out; terminating.");
+                TerminateProcess(processInfo.hProcess, 1);
+            }
+            else
+            {
+                DWORD exitCode = 0;
+                GetExitCodeProcess(processInfo.hProcess, &exitCode);
+                WcaLog(LOGMSG_STANDARD, "BetterDesk legacy migration finished with exit code %lu", exitCode);
+            }
+            CloseHandle(processInfo.hThread);
+            CloseHandle(processInfo.hProcess);
+        }
+    }
 
 LExit:
     if (pwzData) {

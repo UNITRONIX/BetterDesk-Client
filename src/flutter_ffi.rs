@@ -58,9 +58,13 @@ fn run_pairing(preview_only: bool) -> String {
         }
     };
     if preview_only {
-        runtime.block_on(crate::pairing::preview(&host, &code)).to_json()
+        runtime
+            .block_on(crate::pairing::preview(&host, &code))
+            .to_json()
     } else {
-        runtime.block_on(crate::pairing::redeem(&host, &code)).to_json()
+        runtime
+            .block_on(crate::pairing::redeem(&host, &code))
+            .to_json()
     }
 }
 
@@ -2767,6 +2771,8 @@ pub fn main_get_common(key: String) -> String {
     } else if key == "update-check" {
         // Settings → Updates. Network work stays off the synchronous FFI path.
         return crate::updater::channel::check(false).to_json();
+    } else if key == "update-check-force-sync" {
+        return crate::updater::channel::check(true).to_json();
     } else if key == "pairing-redeem" {
         // Settings → Network → "Connect with a code". The dialog calls
         // mainSetCommon(key: 'pairing-host'/'pairing-code') first.
@@ -2777,7 +2783,9 @@ pub fn main_get_common(key: String) -> String {
         // Support Agent home → "Request help". Optional message is stashed via
         // mainSetCommon(key: 'help-request-message').
         let message = {
-            let guard = HELP_REQUEST_MESSAGE.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = HELP_REQUEST_MESSAGE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             guard.clone()
         };
         return crate::hbbs_http::betterdesk::submit_help_request_json(&message);
@@ -2873,7 +2881,9 @@ pub fn main_set_common(_key: String, _value: String) {
         return;
     }
     if _key == "help-request-message" {
-        *HELP_REQUEST_MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = _value;
+        *HELP_REQUEST_MESSAGE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = _value;
         return;
     }
     if _key == "server-profile-exec" {
@@ -3062,8 +3072,7 @@ pub fn main_set_common(_key: String, _value: String) {
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
-        if key == "continue-insecure-connection"
-        {
+        if key == "continue-insecure-connection" {
             s.continue_insecure_connection(value == "Y");
             return;
         }

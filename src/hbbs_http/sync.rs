@@ -4,10 +4,10 @@ use std::{
     time::Duration,
 };
 
-#[cfg(not(any(target_os = "ios")))]
-use crate::{ui_interface::get_builtin_option, Connection};
 #[cfg(not(target_os = "ios"))]
 use crate::telemetry;
+#[cfg(not(any(target_os = "ios")))]
+use crate::{ui_interface::get_builtin_option, Connection};
 use hbb_common::{
     base64::{engine::general_purpose::STANDARD, Engine as _},
     config::{self, keys, Config, LocalConfig},
@@ -473,13 +473,15 @@ async fn seal_heartbeat_with_retry(payload: &Value, device_id: &str) -> Value {
                 log::warn!("BetterDesk telemetry payload was not sealed: {err}; retrying once");
                 crate::hbbs_http::betterdesk::invalidate_telemetry_server_key();
                 match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
-                    Ok((key_id, public_key)) => match try_seal(&key_id, &public_key) {
-                        Ok(request) => request,
-                        Err(err) => {
-                            log::warn!("BetterDesk telemetry payload was not sealed after retry: {err}");
-                            payload.clone()
+                    Ok((key_id, public_key)) => {
+                        match try_seal(&key_id, &public_key) {
+                            Ok(request) => request,
+                            Err(err) => {
+                                log::warn!("BetterDesk telemetry payload was not sealed after retry: {err}");
+                                payload.clone()
+                            }
                         }
-                    },
+                    }
                     Err(err) => {
                         log::warn!("BetterDesk telemetry key unavailable after seal retry: {err}");
                         payload.clone()
@@ -488,16 +490,20 @@ async fn seal_heartbeat_with_retry(payload: &Value, device_id: &str) -> Value {
             }
         },
         Err(err) => {
-            log::warn!("BetterDesk telemetry key unavailable: {err}; invalidating cache and retrying");
+            log::warn!(
+                "BetterDesk telemetry key unavailable: {err}; invalidating cache and retrying"
+            );
             crate::hbbs_http::betterdesk::invalidate_telemetry_server_key();
             match crate::hbbs_http::betterdesk::fetch_telemetry_server_key().await {
-                Ok((key_id, public_key)) => match try_seal(&key_id, &public_key) {
-                    Ok(request) => request,
-                    Err(err) => {
-                        log::warn!("BetterDesk telemetry payload was not sealed after key retry: {err}");
-                        payload.clone()
+                Ok((key_id, public_key)) => {
+                    match try_seal(&key_id, &public_key) {
+                        Ok(request) => request,
+                        Err(err) => {
+                            log::warn!("BetterDesk telemetry payload was not sealed after key retry: {err}");
+                            payload.clone()
+                        }
                     }
-                },
+                }
                 Err(err) => {
                     log::warn!("BetterDesk telemetry key unavailable after retry: {err}");
                     payload.clone()
@@ -701,10 +707,7 @@ mod tests {
         let verifier = switch_code_verifier(switch_code);
         assert_ne!(verifier, switch_code);
         assert_eq!(verifier, switch_code_verifier(switch_code));
-        assert_eq!(
-            verifier,
-            "dMIn3uiPe77XodFB5IKi7PrKJ7l7+zVquNn0ObSaHQc="
-        );
+        assert_eq!(verifier, "dMIn3uiPe77XodFB5IKi7PrKJ7l7+zVquNn0ObSaHQc=");
     }
 
     #[test]

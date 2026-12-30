@@ -8,6 +8,9 @@ if [ "$1" = configure ]; then
 	ln -f -s /usr/share/rustdesk/betterdesk /usr/bin/betterdesk
 	ln -f -s /usr/share/rustdesk/betterdesk /usr/bin/rustdesk
 	rm -f /usr/share/applications/rustdesk.desktop
+	if [ -x /usr/share/rustdesk/files/linux_migrate_legacy.sh ]; then
+		bash /usr/share/rustdesk/files/linux_migrate_legacy.sh || true
+	fi
 
 	if [ "systemd" == "$INITSYS" ]; then
 

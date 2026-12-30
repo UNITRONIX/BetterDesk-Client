@@ -1,5 +1,6 @@
 use hbb_common::{config::LocalConfig, log};
 use serde_derive::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 // Stored inside the existing LocalConfig options map (JSON strings) instead of
 // new struct fields: `confy` writes `_local` through toml 0.5, which rejects
@@ -43,7 +44,7 @@ struct ExecCommand {
 // mainGetCommon(key = "server-profile-result") pops it via `take_result`.
 static EXEC_RESULT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
-fn load_profiles() -> Result<Vec<ServerProfile>, String> {
+pub(crate) fn load_profiles() -> Result<Vec<ServerProfile>, String> {
     let raw = LocalConfig::get_option(OPTION_SERVER_PROFILES);
     if raw.trim().is_empty() {
         return Ok(Vec::new());
@@ -52,18 +53,18 @@ fn load_profiles() -> Result<Vec<ServerProfile>, String> {
         .map_err(|err| format!("stored profiles unreadable: {err}"))
 }
 
-fn save_profiles(profiles: &[ServerProfile]) -> Result<(), String> {
+pub(crate) fn save_profiles(profiles: &[ServerProfile]) -> Result<(), String> {
     let raw = serde_json::to_string(profiles)
         .map_err(|err| format!("failed to serialize server profiles: {err}"))?;
     LocalConfig::set_option(OPTION_SERVER_PROFILES.to_owned(), raw);
     Ok(())
 }
 
-fn get_active() -> String {
+pub(crate) fn get_active() -> String {
     LocalConfig::get_option(OPTION_SERVER_PROFILE_ACTIVE)
 }
 
-fn set_active(name: &str) {
+pub(crate) fn set_active(name: &str) {
     LocalConfig::set_option(OPTION_SERVER_PROFILE_ACTIVE.to_owned(), name.to_owned());
 }
 
@@ -121,6 +122,86 @@ fn matches_live_options(profile: &ServerProfile) -> bool {
         && crate::ui_interface::get_option("relay-server") == profile.relay
         && crate::ui_interface::get_option("api-server") == profile.api
         && crate::ui_interface::get_option("key") == profile.key
+}
+
+fn connection_key(profile: &ServerProfile) -> (String, String, String, String) {
+    (
+        profile
+            .host
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase(),
+        profile
+            .relay
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase(),
+        profile
+            .api
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase(),
+        profile.key.trim().to_owned(),
+    )
+}
+
+/// Merges imported profiles into a profile list. `active_import` is the index
+/// in `imported` whose connection was copied into the live options on a fresh
+/// first run; its profile is marked active only when no profile list existed.
+pub(crate) fn merge_imported_profiles(
+    mut profiles: Vec<ServerProfile>,
+    imported: Vec<ServerProfile>,
+    active_import: Option<usize>,
+    live: &ServerProfile,
+) -> (Vec<ServerProfile>, Option<String>, usize) {
+    let had_profiles = !profiles.is_empty();
+    let live_key = connection_key(live);
+    let live_host_empty = live.host.trim().is_empty();
+    let mut keys: HashSet<_> = profiles
+        .iter()
+        .filter(|p| !p.host.trim().is_empty())
+        .map(connection_key)
+        .collect();
+    let mut active_name: Option<String> = None;
+    let mut added = 0usize;
+    for (index, mut profile) in imported.into_iter().enumerate() {
+        normalize_profile(&mut profile);
+        if profile.host.is_empty() {
+            continue;
+        }
+        let is_active = active_import == Some(index);
+        let key = connection_key(&profile);
+        if keys.contains(&key) {
+            continue;
+        }
+        if !live_host_empty && key == live_key && (!is_active || had_profiles) {
+            continue;
+        }
+        let base = if profile.name.is_empty() {
+            profile.host.clone()
+        } else {
+            profile.name.clone()
+        };
+        let mut name = base.clone();
+        let mut suffix = 2;
+        while profiles.iter().any(|p| !p.builtin && p.name == name) {
+            name = format!("{base} ({suffix})");
+            suffix += 1;
+        }
+        profile.name = name.clone();
+        if profile.title.is_empty() {
+            profile.title = name.clone();
+        }
+        profile.builtin = false;
+        profiles.push(profile);
+        keys.insert(key);
+        added += 1;
+        if is_active {
+            active_name = Some(name);
+        }
+    }
+    let new_active = if !had_profiles { active_name } else { None };
+    (profiles, new_active, added)
 }
 
 fn state_json(profiles: &[ServerProfile]) -> String {

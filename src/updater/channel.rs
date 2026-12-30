@@ -9,7 +9,8 @@ use serde_derive::Deserialize;
 use std::time::{Duration, Instant};
 
 use crate::update_metadata::{
-    UpdateArtifactQuery, UpdateMetadataRequirements, VerifiedUpdateArtifact, PUBLIC_UPDATE_PACKAGE_ID,
+    UpdateArtifactQuery, UpdateMetadataRequirements, VerifiedUpdateArtifact,
+    PUBLIC_UPDATE_PACKAGE_ID,
 };
 
 /// LocalConfig key holding the selected channel.
@@ -128,6 +129,9 @@ impl FeedCheck {
 struct FeedEnvelope {
     schema_version: u32,
     app: String,
+    /// Older published feeds carry the channel only in the file name
+    /// (`appcast/<channel>.json`), so this stays optional; when present it must match.
+    #[serde(default)]
     channel: String,
     package_id: String,
     version: String,
@@ -169,7 +173,8 @@ fn fetch_bytes(url: &str) -> ResultType<Vec<u8>> {
 
 fn artifact_query() -> UpdateArtifactQuery<'static> {
     #[cfg(target_os = "windows")]
-    let update_msi = crate::platform::is_msi_installed().unwrap_or(false) && !crate::is_custom_client();
+    let update_msi =
+        crate::platform::is_msi_installed().unwrap_or(false) && !crate::is_custom_client();
     #[cfg(not(target_os = "windows"))]
     let update_msi = false;
     crate::updater::current_update_artifact_query(update_msi)
@@ -208,7 +213,8 @@ pub fn check(force: bool) -> FeedCheck {
         result.error = Some(err.to_string());
     }
 
-    *LAST_CHECK.lock().unwrap_or_else(|err| err.into_inner()) = Some((Instant::now(), result.clone()));
+    *LAST_CHECK.lock().unwrap_or_else(|err| err.into_inner()) =
+        Some((Instant::now(), result.clone()));
     result
 }
 
@@ -228,7 +234,7 @@ fn check_inner(
     if envelope.app != "betterdesk-client" {
         hbb_common::bail!("update feed is for {}, not BetterDesk", envelope.app);
     }
-    if envelope.channel != channel.as_str() {
+    if !envelope.channel.is_empty() && envelope.channel != channel.as_str() {
         // A dev feed served where stable was requested is exactly the mistake this guards.
         hbb_common::bail!(
             "update feed channel mismatch: requested {}, got {}",
@@ -236,8 +242,13 @@ fn check_inner(
             envelope.channel
         );
     }
-    if envelope.package_id != PUBLIC_UPDATE_PACKAGE_ID && envelope.package_id != "betterdesk-desktop" {
-        hbb_common::bail!("update feed package id {} is not allowed", envelope.package_id);
+    if envelope.package_id != PUBLIC_UPDATE_PACKAGE_ID
+        && envelope.package_id != "betterdesk-desktop"
+    {
+        hbb_common::bail!(
+            "update feed package id {} is not allowed",
+            envelope.package_id
+        );
     }
 
     result.available_version = Some(envelope.version.clone());
@@ -292,7 +303,9 @@ mod tests {
     #[test]
     fn feed_urls_are_distinct_and_https() {
         assert!(UpdateChannel::Stable.feed_url().starts_with("https://"));
-        assert!(UpdateChannel::Stable.feed_url().ends_with("/appcast/stable.json"));
+        assert!(UpdateChannel::Stable
+            .feed_url()
+            .ends_with("/appcast/stable.json"));
         assert!(UpdateChannel::Dev.feed_url().ends_with("/appcast/dev.json"));
         assert!(UpdateChannel::Dev.signature_url().ends_with("dev.json.sig"));
     }
@@ -302,6 +315,22 @@ mod tests {
         assert!(is_newer("1.5.1", "1.5.0"));
         assert!(!is_newer("1.5.0", "1.5.0"));
         assert!(!is_newer("1.4.9", "1.5.0"));
+    }
+
+    #[test]
+    fn feed_envelope_parses_published_shape_without_channel() {
+        let raw = br#"{"app":"betterdesk-client","artifacts":[],"package_id":"betterdesk-desktop","published_at":"2026-12-25T23:20:19Z","release_id":"v1.5.3","schema_version":1,"signature_key_id":"2026-ed25519-betterdesk-client","version":"1.5.3"}"#;
+        let envelope: FeedEnvelope = serde_json::from_slice(raw).unwrap();
+        assert_eq!(envelope.version, "1.5.3");
+        assert_eq!(envelope.release_id, "v1.5.3");
+        assert!(envelope.channel.is_empty());
+    }
+
+    #[test]
+    fn feed_envelope_keeps_optional_channel() {
+        let raw = br#"{"app":"betterdesk-client","channel":"dev","package_id":"betterdesk-desktop","published_at":"2026-12-25T23:20:19Z","release_id":"v1.5.3","schema_version":1,"version":"1.5.3"}"#;
+        let envelope: FeedEnvelope = serde_json::from_slice(raw).unwrap();
+        assert_eq!(envelope.channel, "dev");
     }
 
     #[test]

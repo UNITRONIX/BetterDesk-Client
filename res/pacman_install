@@ -9,6 +9,9 @@ post_install() {
 	cp /usr/share/rustdesk/files/betterdesk.desktop /usr/share/applications/
 	cp /usr/share/rustdesk/files/betterdesk-link.desktop /usr/share/applications/
 	cp /usr/share/rustdesk/files/rustdesk-link.desktop /usr/share/applications/
+	if [ -x /usr/share/rustdesk/files/linux_migrate_legacy.sh ]; then
+		bash /usr/share/rustdesk/files/linux_migrate_legacy.sh || true
+	fi
 	systemctl daemon-reload
 	systemctl enable rustdesk
 	systemctl start rustdesk
@@ -28,6 +31,9 @@ post_upgrade() {
 	cp /usr/share/rustdesk/files/betterdesk.desktop /usr/share/applications/
 	cp /usr/share/rustdesk/files/betterdesk-link.desktop /usr/share/applications/
 	cp /usr/share/rustdesk/files/rustdesk-link.desktop /usr/share/applications/
+	if [ -x /usr/share/rustdesk/files/linux_migrate_legacy.sh ]; then
+		bash /usr/share/rustdesk/files/linux_migrate_legacy.sh || true
+	fi
 	systemctl daemon-reload
 	systemctl enable rustdesk
 	systemctl start rustdesk

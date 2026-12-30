@@ -32,6 +32,8 @@
 		<UIRef Id="WixUI_ErrorProgressText" />
 
 		<InstallUISequence>
+			<Custom Action="DetectLegacyInstallations" Before="AppSearch" Condition="NOT Installed" />
+			<Show Dialog="UI_LegacyMigrationDialog" Before="WelcomeDlg" Condition="NOT Installed AND BETTERDESK_LEGACY_FOUND=&quot;1&quot;"/>
 			<Show Dialog="UI_AnotherAppDialog" Before="WelcomeDlg" Condition="NOT Installed AND (APP_WINDOWS_INSTALLER=&quot;#0&quot; OR APP_WINDOWS_INSTALLER32=&quot;#0&quot;)"/>
 		</InstallUISequence>
 

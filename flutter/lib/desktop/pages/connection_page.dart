@@ -166,6 +166,12 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
                         _statusReason.value == 'no_rendezvous_server'
                     ? translate("Failed to connect to rendezvous server")
                     : stateGlobal.svcStatus.value == SvcStatus.notReady &&
+                            _statusReason.value == 'registration_rejected'
+                        ? translate("Device registration was rejected by the server")
+                    : stateGlobal.svcStatus.value == SvcStatus.notReady &&
+                            _statusReason.value == 'invalid_id_format'
+                        ? translate("The server rejected the device ID format")
+                    : stateGlobal.svcStatus.value == SvcStatus.notReady &&
                             _statusReason.value == 'server_not_support'
                         ? translate("server_not_support")
                     : stateGlobal.svcStatus.value == SvcStatus.notReady

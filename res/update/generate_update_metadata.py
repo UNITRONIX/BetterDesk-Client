@@ -151,6 +151,9 @@ def command_sign(args):
         "signature_key_id": key_id,
         "artifacts": artifacts,
     }
+    channel = getattr(args, "channel", None)
+    if channel:
+        metadata["channel"] = channel
     private_key = ed25519.Ed25519PrivateKey.from_private_bytes(decode_env(seed_env, 32))
     metadata_bytes = stable_json(metadata)
     signature = {
@@ -245,6 +248,9 @@ def command_verify(args):
         "release_id": args.release_id,
         "signature_key_id": key_id,
     }
+    channel = getattr(args, "channel", None)
+    if channel:
+        expected_fields["channel"] = channel
     if any(metadata.get(key) != value for key, value in expected_fields.items()):
         fail("metadata does not match the release")
     validate_or_fail(validate_release, args.release_id, args.version)
@@ -312,6 +318,7 @@ def build_parser():
     # BetterDesk appcast: distinct app id / key id / signature context so an upstream
     # manifest can never be accepted for a BetterDesk channel.
     sign.add_argument("--app-name", default=APP_NAME)
+    sign.add_argument("--channel", default=None)
     sign.set_defaults(func=command_sign)
     verify = commands.add_parser("verify")
     verify.add_argument("--metadata", required=True)
@@ -322,6 +329,7 @@ def build_parser():
     verify.add_argument("--package-id", required=True)
     verify.add_argument("--release-base-url", required=True)
     verify.add_argument("--app-name", default=APP_NAME)
+    verify.add_argument("--channel", default=None)
     verify.set_defaults(func=command_verify)
     check_key = commands.add_parser("check-key")
     check_key.add_argument(

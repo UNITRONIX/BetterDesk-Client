@@ -1,5 +1,5 @@
 Name:       betterdesk
-Version:    1.5.2
+Version:    1.5.3
 Release:    0
 Summary:    BetterDesk remote desktop client
 License:    GPL-3.0
@@ -29,6 +29,7 @@ The best open-source remote desktop client software, written in Rust.
 mkdir -p "%{buildroot}/usr/share/rustdesk" && cp -r ${HBB}/flutter/build/linux/x64/release/bundle/* -t "%{buildroot}/usr/share/rustdesk"
 mkdir -p "%{buildroot}/usr/bin"
 install -Dm 644 $HBB/res/rustdesk.service -t "%{buildroot}/usr/share/rustdesk/files"
+install -Dm 755 $HBB/res/linux_migrate_legacy.sh "%{buildroot}/usr/share/rustdesk/files/linux_migrate_legacy.sh"
 install -Dm 644 $HBB/res/betterdesk.desktop -t "%{buildroot}/usr/share/rustdesk/files"
 install -Dm 644 $HBB/res/betterdesk-link.desktop -t "%{buildroot}/usr/share/rustdesk/files"
 install -Dm 644 $HBB/res/rustdesk-link.desktop -t "%{buildroot}/usr/share/rustdesk/files"
@@ -66,6 +67,9 @@ cp /usr/share/rustdesk/files/betterdesk-link.desktop /usr/share/applications/
 cp /usr/share/rustdesk/files/rustdesk-link.desktop /usr/share/applications/
 ln -sf /usr/share/rustdesk/betterdesk /usr/bin/betterdesk
 ln -sf /usr/share/rustdesk/betterdesk /usr/bin/rustdesk
+if [ -x /usr/share/rustdesk/files/linux_migrate_legacy.sh ]; then
+  bash /usr/share/rustdesk/files/linux_migrate_legacy.sh || true
+fi
 systemctl daemon-reload
 systemctl enable rustdesk
 systemctl start rustdesk

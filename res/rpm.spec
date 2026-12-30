@@ -1,5 +1,5 @@
 Name:       betterdesk
-Version:    1.5.2
+Version:    1.5.3
 Release:    0
 Summary:    BetterDesk remote desktop client
 License:    GPL-3.0
@@ -33,6 +33,7 @@ install -m 755 $HBB/target/release/rustdesk %{buildroot}/usr/bin/betterdesk
 ln -s betterdesk %{buildroot}/usr/bin/rustdesk
 install $HBB/libsciter-gtk.so %{buildroot}/usr/share/rustdesk/libsciter-gtk.so
 install $HBB/res/rustdesk.service %{buildroot}/usr/share/rustdesk/files/
+install -m 755 $HBB/res/linux_migrate_legacy.sh %{buildroot}/usr/share/rustdesk/files/
 install $HBB/res/128x128@2x.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/rustdesk.png
 install $HBB/res/scalable.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/rustdesk.svg
 install $HBB/res/betterdesk.desktop %{buildroot}/usr/share/rustdesk/files/
@@ -44,6 +45,7 @@ install $HBB/res/rustdesk-link.desktop %{buildroot}/usr/share/rustdesk/files/
 /usr/bin/rustdesk
 /usr/share/rustdesk/libsciter-gtk.so
 /usr/share/rustdesk/files/rustdesk.service
+/usr/share/rustdesk/files/linux_migrate_legacy.sh
 /usr/share/icons/hicolor/256x256/apps/rustdesk.png
 /usr/share/icons/hicolor/scalable/apps/rustdesk.svg
 /usr/share/rustdesk/files/betterdesk.desktop
@@ -71,6 +73,9 @@ cp /usr/share/rustdesk/files/rustdesk.service /etc/systemd/system/rustdesk.servi
 cp /usr/share/rustdesk/files/betterdesk.desktop /usr/share/applications/
 cp /usr/share/rustdesk/files/betterdesk-link.desktop /usr/share/applications/
 cp /usr/share/rustdesk/files/rustdesk-link.desktop /usr/share/applications/
+if [ -x /usr/share/rustdesk/files/linux_migrate_legacy.sh ]; then
+  bash /usr/share/rustdesk/files/linux_migrate_legacy.sh || true
+fi
 systemctl daemon-reload
 systemctl enable rustdesk
 systemctl start rustdesk
