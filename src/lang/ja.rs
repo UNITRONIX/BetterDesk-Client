@@ -859,5 +859,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Increase font size", "フォントサイズを大きく"),
         ("Decrease font size", "フォントサイズを小さく"),
         ("Reset font size", "フォントサイズをリセット"),
+        ("Device registration was rejected by the server", ""),
+        ("The server rejected the device ID format", ""),
     ].iter().cloned().collect();
 }

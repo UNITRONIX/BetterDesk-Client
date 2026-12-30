@@ -46,6 +46,11 @@ pub fn core_main() -> Option<CoreMainAction> {
         return None;
     }
     crate::load_custom_client();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = crate::legacy_config::handle_cli(&raw_args) {
+        return result;
+    }
+    crate::legacy_config::migrate_on_first_run(&raw_args);
     crate::hbbs_http::betterdesk::log_client_identity();
     #[cfg(windows)]
     if !crate::platform::windows::bootstrap() {
@@ -215,6 +220,8 @@ pub fn core_main() -> Option<CoreMainAction> {
             crate::platform::try_remove_temp_update_files();
             hbb_common::config::PeerConfig::preload_peers();
         }
+        #[cfg(all(target_os = "windows", feature = "flutter"))]
+        crate::hbbs_http::betterdesk::start_ui_branding_sync();
         std::thread::spawn(move || crate::start_server(false, no_server));
     } else {
         #[cfg(any(target_os = "linux", target_os = "macos"))]

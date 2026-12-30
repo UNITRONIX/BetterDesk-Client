@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "1.5.2"
+version = "1.5.3"
 authors = ["UNITRONIX <https://github.com/UNITRONIX/BetterDesk>"]
 edition = "2021"
 build= "build.rs"

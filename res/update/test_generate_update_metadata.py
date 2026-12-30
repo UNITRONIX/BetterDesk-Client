@@ -64,6 +64,7 @@ class GenerateUpdateMetadataTest(unittest.TestCase):
         package_id="rustdesk",
         release_base_url=OFFICIAL_RELEASE_BASE_URL,
         seed=None,
+        channel=None,
     ):
         metadata = self.root / "rustdesk-update.json"
         signature = self.root / "rustdesk-update.json.sig"
@@ -88,6 +89,8 @@ class GenerateUpdateMetadataTest(unittest.TestCase):
                 str(signature),
             ]
         )
+        if channel:
+            args.extend(["--channel", channel])
         result = self.run_script(*args, seed=self.seed if seed is None else seed)
         return metadata, signature, result
 
@@ -100,6 +103,7 @@ class GenerateUpdateMetadataTest(unittest.TestCase):
         public_key=None,
         package_id="rustdesk",
         release_base_url=OFFICIAL_RELEASE_BASE_URL,
+        channel=None,
     ):
         args = [
             "verify",
@@ -116,6 +120,8 @@ class GenerateUpdateMetadataTest(unittest.TestCase):
             "--release-base-url",
             release_base_url,
         ]
+        if channel:
+            args.extend(["--channel", channel])
         for artifact in artifacts:
             args.extend(["--artifact", str(artifact)])
         return self.run_script(
@@ -147,6 +153,18 @@ class GenerateUpdateMetadataTest(unittest.TestCase):
         data = json.loads(metadata.read_text(encoding="utf-8"))
         self.assertEqual(data["release_id"], "v1.4.6")
         self.assertEqual({item["file_name"] for item in data["artifacts"]}, {exe.name, dmg.name})
+
+    def test_signs_and_verifies_channel_in_metadata(self):
+        artifact = self.artifact()
+        spec = [("windows", "x86_64", "exe", artifact)]
+        metadata, signature, signed = self.sign(spec, channel="stable")
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        data = json.loads(metadata.read_text(encoding="utf-8"))
+        self.assertEqual(data["channel"], "stable")
+        verified = self.verify(metadata, signature, [artifact], channel="stable")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        wrong_channel = self.verify(metadata, signature, [artifact], channel="dev")
+        self.assertNotEqual(wrong_channel.returncode, 0)
 
     def test_verification_rejects_tampering(self):
         artifact = self.artifact()

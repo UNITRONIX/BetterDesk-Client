@@ -45,8 +45,13 @@ mod custom_server;
 mod lang;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod port_forward;
-// Reached only through the Flutter FFI surface (src/flutter_ffi.rs).
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
+// Reached through the Flutter FFI surface and the first-run legacy migration.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod legacy_config;
+#[cfg_attr(
+    not(any(feature = "flutter", target_os = "android", target_os = "ios")),
+    allow(dead_code)
+)]
 mod server_profiles;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

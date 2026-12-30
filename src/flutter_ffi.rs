@@ -2771,6 +2771,8 @@ pub fn main_get_common(key: String) -> String {
     } else if key == "update-check" {
         // Settings → Updates. Network work stays off the synchronous FFI path.
         return crate::updater::channel::check(false).to_json();
+    } else if key == "update-check-force-sync" {
+        return crate::updater::channel::check(true).to_json();
     } else if key == "pairing-redeem" {
         // Settings → Network → "Connect with a code". The dialog calls
         // mainSetCommon(key: 'pairing-host'/'pairing-code') first.

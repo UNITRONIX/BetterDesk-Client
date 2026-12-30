@@ -41,6 +41,7 @@
 		     every custom client. -->
 		<CustomAction Id="InstallPrinter.SetParam" Return="check" Property="InstallPrinter" Value="[ProductName]|[INSTALLFOLDER_INNER]" />
 		<CustomAction Id="UninstallPrinter.SetParam" Return="check" Property="UninstallPrinter" Value="[ProductName]" />
+		<CustomAction Id="MigrateLegacySettings.SetParam" Return="check" Property="MigrateLegacySettings" Value="[INSTALLFOLDER_INNER]$(var.Executable)|[MIGRATE_LEGACY]|[AppDataFolder]" />
 		<InstallExecuteSequence>
 
 			<Custom Action="SetPropertyIsServiceRunning" After="InstallInitialize" Condition="Installed" />
@@ -97,6 +98,9 @@
 
 			<Custom Action="UninstallPrinter" Before="RemoveRuntimeGeneratedFiles" Condition="VersionNT &gt;= 603" />
 			<Custom Action="UninstallPrinter.SetParam" Before="UninstallPrinter" Condition="VersionNT &gt;= 603" />
+
+			<Custom Action="MigrateLegacySettings" Before="CreateStartService" Condition="NOT Installed AND (MIGRATE_LEGACY = &quot;1&quot; OR MIGRATE_LEGACY = &quot;0&quot;)" />
+			<Custom Action="MigrateLegacySettings.SetParam" Before="MigrateLegacySettings" Condition="NOT Installed AND (MIGRATE_LEGACY = &quot;1&quot; OR MIGRATE_LEGACY = &quot;0&quot;)" />
 
 			<Custom Action="TerminateProcesses" Before="RemoveRuntimeGeneratedFiles"/>
 			<Custom Action="TerminateProcesses.SetParam" Before="TerminateProcesses"/>

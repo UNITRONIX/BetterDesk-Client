@@ -14,3 +14,5 @@ EXPORTS
     RemoveAmyuniIdd
     InstallPrinter
     UninstallPrinter
+    DetectLegacyInstallations
+    MigrateLegacySettings

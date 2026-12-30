@@ -128,6 +128,9 @@ impl FeedCheck {
 struct FeedEnvelope {
     schema_version: u32,
     app: String,
+    /// Older published feeds carry the channel only in the file name
+    /// (`appcast/<channel>.json`), so this stays optional; when present it must match.
+    #[serde(default)]
     channel: String,
     package_id: String,
     version: String,
@@ -228,7 +231,7 @@ fn check_inner(
     if envelope.app != "betterdesk-client" {
         hbb_common::bail!("update feed is for {}, not BetterDesk", envelope.app);
     }
-    if envelope.channel != channel.as_str() {
+    if !envelope.channel.is_empty() && envelope.channel != channel.as_str() {
         // A dev feed served where stable was requested is exactly the mistake this guards.
         hbb_common::bail!(
             "update feed channel mismatch: requested {}, got {}",
@@ -302,6 +305,22 @@ mod tests {
         assert!(is_newer("1.5.1", "1.5.0"));
         assert!(!is_newer("1.5.0", "1.5.0"));
         assert!(!is_newer("1.4.9", "1.5.0"));
+    }
+
+    #[test]
+    fn feed_envelope_parses_published_shape_without_channel() {
+        let raw = br#"{"app":"betterdesk-client","artifacts":[],"package_id":"betterdesk-desktop","published_at":"2026-12-25T23:20:19Z","release_id":"v1.5.3","schema_version":1,"signature_key_id":"2026-ed25519-betterdesk-client","version":"1.5.3"}"#;
+        let envelope: FeedEnvelope = serde_json::from_slice(raw).unwrap();
+        assert_eq!(envelope.version, "1.5.3");
+        assert_eq!(envelope.release_id, "v1.5.3");
+        assert!(envelope.channel.is_empty());
+    }
+
+    #[test]
+    fn feed_envelope_keeps_optional_channel() {
+        let raw = br#"{"app":"betterdesk-client","channel":"dev","package_id":"betterdesk-desktop","published_at":"2026-12-25T23:20:19Z","release_id":"v1.5.3","schema_version":1,"version":"1.5.3"}"#;
+        let envelope: FeedEnvelope = serde_json::from_slice(raw).unwrap();
+        assert_eq!(envelope.channel, "dev");
     }
 
     #[test]

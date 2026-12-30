@@ -933,6 +933,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                     ));
                 } else if name == "rendezvous_servers" {
                     value = Some(Config::get_rendezvous_servers().join(","));
+                } else if name == "connect_status_reason" {
+                    value = Some(crate::ui_interface::online_status_reason(
+                        config::get_online_state(),
+                        Config::get_key_confirmed(),
+                    ));
                 } else if name == "fingerprint" {
                     value = if Config::get_key_confirmed() {
                         Some(crate::common::pk_to_fingerprint(Config::get_key_pair().1))

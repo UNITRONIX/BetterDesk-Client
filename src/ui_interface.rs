@@ -87,8 +87,11 @@ fn online_status_reason_for(
     if needs_deploy {
         return "deployment_required";
     }
+    if crate::rendezvous_mediator::INVALID_ID_FORMAT.load(Ordering::SeqCst) {
+        return "invalid_id_format";
+    }
     if crate::rendezvous_mediator::SERVER_NOT_SUPPORT.load(Ordering::SeqCst) {
-        return "server_not_support";
+        return "registration_rejected";
     }
     if !has_rendezvous_server {
         return "no_rendezvous_server";
@@ -102,7 +105,7 @@ fn online_status_reason_for(
     }
 }
 
-fn online_status_reason(status_num: i64, key_confirmed: bool) -> String {
+pub(crate) fn online_status_reason(status_num: i64, key_confirmed: bool) -> String {
     online_status_reason_for(
         status_num,
         key_confirmed,
@@ -1444,9 +1447,11 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
     let mut video_conn_count = 0;
     #[cfg(not(feature = "flutter"))]
     let mut id = "".to_owned();
+    let mut service_status_reason: Option<String>;
     let is_cm = crate::common::is_cm();
 
     loop {
+        service_status_reason = None;
         if let Ok(mut c) = ipc::connect(1000, "").await {
             // Request password/id immediately so UI is not stuck on "Generating ..." for ~1s.
             c.send(&ipc::Data::Config(("temporary-password".to_owned(), None)))
@@ -1455,6 +1460,12 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
             c.send(&ipc::Data::Config(("id".to_owned(), None)))
                 .await
                 .ok();
+            c.send(&ipc::Data::Config((
+                "connect_status_reason".to_owned(),
+                None,
+            )))
+            .await
+            .ok();
             c.send(&ipc::Data::Options(None)).await.ok();
             let mut timer = crate::rustdesk_interval(time::interval(time::Duration::from_secs(1)));
             loop {
@@ -1485,6 +1496,9 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                     }
                                 } else if name == "temporary-password" {
                                     *TEMPORARY_PASSWD.lock().unwrap() = value;
+                                } else if name == "connect_status_reason" {
+                                    UI_STATUS.lock().unwrap().status_reason = value.clone();
+                                    service_status_reason = Some(value);
                                 } else if name == "connection-mode" {
                                     let mut status = UI_STATUS.lock().unwrap();
                                     status.connection_mode = value;
@@ -1518,7 +1532,9 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                                 } else if x > 0 {
                                     x = 1
                                 }
-                                let status_reason = online_status_reason(x, _c);
+                                let status_reason = service_status_reason
+                                    .clone()
+                                    .unwrap_or_else(|| online_status_reason(x, _c));
                                 #[cfg(not(feature = "flutter"))]
                                 {
                                     key_confirmed = _c;
@@ -1563,6 +1579,7 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
                         c.send(&ipc::Data::Options(None)).await.ok();
                         c.send(&ipc::Data::Config(("id".to_owned(), None))).await.ok();
                         c.send(&ipc::Data::Config(("temporary-password".to_owned(), None))).await.ok();
+                        c.send(&ipc::Data::Config(("connect_status_reason".to_owned(), None))).await.ok();
                         c.send(&ipc::Data::ConnectionModeChanged(None)).await.ok();
                         #[cfg(feature = "flutter")]
                         c.send(&ipc::Data::VideoConnCount(None)).await.ok();

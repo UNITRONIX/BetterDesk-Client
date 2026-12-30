@@ -1,5 +1,5 @@
 pkgname=betterdesk
-pkgver=1.5.2
+pkgver=1.5.3
 pkgrel=0
 epoch=
 pkgdesc=""
@@ -32,6 +32,7 @@ package() {
   mkdir -p "${pkgdir}/usr/bin"
   pushd ${pkgdir} && ln -s /usr/share/rustdesk/betterdesk usr/bin/betterdesk && ln -s /usr/share/rustdesk/betterdesk usr/bin/rustdesk && popd
   install -Dm 644 $HBB/res/rustdesk.service -t "${pkgdir}/usr/share/rustdesk/files"
+  install -Dm 755 $HBB/res/linux_migrate_legacy.sh "${pkgdir}/usr/share/rustdesk/files/linux_migrate_legacy.sh"
   install -Dm 644 $HBB/res/betterdesk.desktop -t "${pkgdir}/usr/share/rustdesk/files"
   install -Dm 644 $HBB/res/betterdesk-link.desktop -t "${pkgdir}/usr/share/rustdesk/files"
   install -Dm 644 $HBB/res/rustdesk-link.desktop -t "${pkgdir}/usr/share/rustdesk/files"

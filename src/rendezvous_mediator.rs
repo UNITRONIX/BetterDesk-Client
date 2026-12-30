@@ -53,6 +53,13 @@ static MANUAL_RESTARTED: AtomicBool = AtomicBool::new(false);
 static SENT_REGISTER_PK: AtomicBool = AtomicBool::new(false);
 pub(crate) static NEEDS_DEPLOY: AtomicBool = AtomicBool::new(false);
 pub(crate) static SERVER_NOT_SUPPORT: AtomicBool = AtomicBool::new(false);
+pub(crate) static INVALID_ID_FORMAT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn clear_registration_rejection() {
+    SERVER_NOT_SUPPORT.store(false, Ordering::SeqCst);
+    INVALID_ID_FORMAT.store(false, Ordering::SeqCst);
+    NEEDS_DEPLOY.store(false, Ordering::SeqCst);
+}
 #[cfg(target_os = "android")]
 static NOTIFIED_NEEDS_DEPLOY: AtomicBool = AtomicBool::new(false);
 // register_pk retry interval (ms) when device is awaiting deployment
@@ -189,6 +196,9 @@ impl RendezvousMediator {
     pub fn restart() {
         SHOULD_EXIT.store(true, Ordering::SeqCst);
         MANUAL_RESTARTED.store(true, Ordering::SeqCst);
+        // A rejection belongs to the server that sent it; a restart (server switch,
+        // new options) must not keep advertising it while the new host connects.
+        clear_registration_rejection();
         log::info!("server restart");
     }
 
@@ -224,6 +234,7 @@ impl RendezvousMediator {
         }
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
+        let mut last_servers: Vec<String> = Vec::new();
         loop {
             let timeout = Arc::new(RwLock::new(CONNECT_TIMEOUT));
             let conn_start_time = Instant::now();
@@ -234,6 +245,10 @@ impl RendezvousMediator {
             {
                 let mut futs = Vec::new();
                 let servers = Config::get_rendezvous_servers();
+                if servers != last_servers {
+                    clear_registration_rejection();
+                    last_servers = servers.clone();
+                }
                 if servers.is_empty() {
                     Config::reset_online();
                     log::error!(
@@ -437,6 +452,7 @@ impl RendezvousMediator {
                         Config::set_key_confirmed(true);
                         Config::set_host_key_confirmed(&self.host_prefix, true);
                         SERVER_NOT_SUPPORT.store(false, Ordering::SeqCst);
+                        INVALID_ID_FORMAT.store(false, Ordering::SeqCst);
                         *SOLVING_PK_MISMATCH.lock().await = "".to_owned();
                         NEEDS_DEPLOY.store(false, Ordering::SeqCst);
                         #[cfg(target_os = "android")]
@@ -450,6 +466,8 @@ impl RendezvousMediator {
                             log::warn!("Server requires deployment. Run `rustdesk --deploy --token <api_token>` on this device.");
                         }
                         NEEDS_DEPLOY.store(true, Ordering::SeqCst);
+                        SERVER_NOT_SUPPORT.store(false, Ordering::SeqCst);
+                        INVALID_ID_FORMAT.store(false, Ordering::SeqCst);
                         // Clear key_confirmed so the UI reflects the truth: this device is
                         // not currently registered. Covers the case where an online device
                         // was deleted by an admin while running.
@@ -462,14 +480,27 @@ impl RendezvousMediator {
                     Ok(register_pk_response::Result::NOT_SUPPORT) => {
                         // BetterDesk uses NOT_SUPPORT for a retained peer identity
                         // whose public key no longer matches (for example after a
-                        // client reinstall). Do not report this as an unknown
+                        // client reinstall), a removed/blocked/banned device, or a
+                        // renamed-ID impostor. Do not report this as an unknown
                         // response or keep advertising the device as confirmed.
                         SERVER_NOT_SUPPORT.store(true, Ordering::SeqCst);
+                        INVALID_ID_FORMAT.store(false, Ordering::SeqCst);
                         Config::set_key_confirmed(false);
                         Config::set_host_key_confirmed(&self.host_prefix, false);
                         Config::update_latency(&self.host, -1);
                         log::error!(
                             "Server rejected registration for {}: the device ID is already registered with a different key, is deleted, or is blocked. Reset the device identity in the panel before registering again.",
+                            self.host_prefix
+                        );
+                    }
+                    Ok(register_pk_response::Result::INVALID_ID_FORMAT) => {
+                        INVALID_ID_FORMAT.store(true, Ordering::SeqCst);
+                        SERVER_NOT_SUPPORT.store(false, Ordering::SeqCst);
+                        Config::set_key_confirmed(false);
+                        Config::set_host_key_confirmed(&self.host_prefix, false);
+                        Config::update_latency(&self.host, -1);
+                        log::error!(
+                            "Server rejected registration for {}: the device ID has an invalid format. Enter a valid ID (6-16 letters, digits, '-' or '_') and reconnect.",
                             self.host_prefix
                         );
                     }

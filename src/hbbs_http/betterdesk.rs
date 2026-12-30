@@ -1265,6 +1265,40 @@ pub fn refresh_client_branding() {
     *LAST_BRANDING_POLL.lock().unwrap() = None;
 }
 
+/// The installed Windows service runs `--server` as LocalSystem, whose config
+/// directory is separate from the interactive user profile. Flutter reads
+/// branding from the user's LocalConfig, so the UI process must sync it too.
+#[cfg(all(target_os = "windows", feature = "flutter"))]
+pub fn start_ui_branding_sync() {
+    const UI_BRANDING_TICK: Duration = Duration::from_secs(5);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let spawned = std::thread::Builder::new()
+            .name("ui-branding-sync".to_owned())
+            .spawn(|| {
+                let runtime = match hbb_common::tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(err) => {
+                        log::warn!("UI branding sync skipped: {err}");
+                        return;
+                    }
+                };
+                runtime.block_on(async {
+                    loop {
+                        sync_client_branding().await;
+                        hbb_common::tokio::time::sleep(UI_BRANDING_TICK).await;
+                    }
+                });
+            });
+        if let Err(err) = spawned {
+            log::warn!("UI branding sync thread failed: {err}");
+        }
+    });
+}
+
 fn branding_api_identity(value: &str) -> String {
     if let Ok(url) = reqwest::Url::parse(value) {
         return format!(

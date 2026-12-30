@@ -28,7 +28,7 @@ on:
       tag_name:
         description: "Release tag (e.g. v1.5.0 or v1.5.0-dev-manual)"
         required: true
-        default: "v1.5.2-dev-manual"
+        default: "v1.5.3-dev-manual"
       channel:
         description: "Update channel: dev (prerelease) or stable"
         required: true
@@ -721,6 +721,7 @@ jobs:
               --repo "${GITHUB_REPOSITORY}" \
               --title "${title}" \
               --notes-file support-companion-notes.md \
+              --latest=false \
               "${PRERELEASE_ARGS[@]}"
           else
             gh release create "${SUPPORT_TAG}" out/* \
@@ -728,6 +729,7 @@ jobs:
               --target "${GITHUB_SHA}" \
               --title "${title}" \
               --notes-file support-companion-notes.md \
+              --latest=false \
               "${PRERELEASE_ARGS[@]}"
           fi
 
